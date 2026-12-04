@@ -4,7 +4,15 @@ import React, { useState, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { SettingsIcon, SettingsTab } from "@/components/FigmaIcons";
 import { useAuth } from "@/context/AuthContext";
-import { fetchSettings, updateSettings, fetchMemories } from "@/lib/settingsApi";
+import {
+  fetchSettings,
+  updateSettings,
+  fetchMemories,
+  createMemory,
+  updateMemory,
+  deleteMemory,
+  clearMemories,
+} from "@/lib/settingsApi";
 import { applyAppearanceToDom } from "@/utils/theme";
 
 interface SettingsModalProps {
@@ -19,7 +27,21 @@ interface MemoryItem {
   key: string;
   memory: string;
   created_at: string;
+  updated_at?: string;
 }
+
+const MEMORY_CATEGORY_OPTIONS = [
+  { value: "instruction", label: "Instruction (behavior rule)" },
+  { value: "preference", label: "Preference" },
+  { value: "profession", label: "Profession" },
+  { value: "education", label: "Education" },
+  { value: "goal", label: "Goal" },
+  { value: "skill", label: "Skill" },
+  { value: "hobby", label: "Hobby" },
+  { value: "personal", label: "Personal" },
+  { value: "past_profession", label: "Past profession" },
+  { value: "other", label: "Other" },
+];
 
 function Toggle({
   value,
@@ -191,6 +213,15 @@ export default function SettingsModal({
   const [savedSnapshot, setSavedSnapshot] = useState<SettingsDraft>(DEFAULT_SETTINGS_DRAFT);
   const [draft, setDraft] = useState<SettingsDraft>(DEFAULT_SETTINGS_DRAFT);
   const [memories, setMemories] = useState<MemoryItem[]>([]);
+  const [newMemoryText, setNewMemoryText] = useState("");
+  const [newMemoryCategory, setNewMemoryCategory] = useState("instruction");
+  const [creatingMemory, setCreatingMemory] = useState(false);
+  const [memoryBusyId, setMemoryBusyId] = useState<string | null>(null);
+  const [memoryActionError, setMemoryActionError] = useState<string | null>(null);
+  const [editingMemoryId, setEditingMemoryId] = useState<string | null>(null);
+  const [editingMemoryText, setEditingMemoryText] = useState("");
+  const [editingMemoryCategory, setEditingMemoryCategory] = useState("instruction");
+  const [confirmClearAll, setConfirmClearAll] = useState(false);
 
   const modalRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
@@ -211,6 +242,9 @@ export default function SettingsModal({
       setSaved(false);
       setSaveError(null);
       setLoadError(null);
+      setMemoryActionError(null);
+      setEditingMemoryId(null);
+      setConfirmClearAll(false);
     }
   }, [open, initialTab]);
 
@@ -281,6 +315,101 @@ export default function SettingsModal({
     setSaved(false);
     setSaveError(null);
     setDraft((prev) => ({ ...prev, ...patch }));
+  };
+
+  const handleAddMemory = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = newMemoryText.trim();
+    if (!trimmed || !isAuthenticated || creatingMemory) return;
+
+    setCreatingMemory(true);
+    setMemoryActionError(null);
+    try {
+      const created = await createMemory({
+        memory: trimmed,
+        category: newMemoryCategory,
+        memory_type: "multi_value",
+      });
+      setMemories((prev) => [created, ...prev]);
+      setNewMemoryText("");
+      setConfirmClearAll(false);
+    } catch (err) {
+      setMemoryActionError(
+        err instanceof Error ? err.message : "Failed to add memory"
+      );
+    } finally {
+      setCreatingMemory(false);
+    }
+  };
+
+  const startEditingMemory = (m: MemoryItem) => {
+    setEditingMemoryId(m.memory_id);
+    setEditingMemoryText(m.memory);
+    setEditingMemoryCategory(m.category || "instruction");
+    setMemoryActionError(null);
+  };
+
+  const handleSaveMemoryEdit = async (memoryId: string) => {
+    const trimmed = editingMemoryText.trim();
+    if (!trimmed || !isAuthenticated || memoryBusyId) return;
+
+    setMemoryBusyId(memoryId);
+    setMemoryActionError(null);
+    try {
+      const updated = await updateMemory(memoryId, {
+        memory: trimmed,
+        category: editingMemoryCategory,
+      });
+      setMemories((prev) =>
+        prev.map((item) => (item.memory_id === memoryId ? updated : item))
+      );
+      setEditingMemoryId(null);
+    } catch (err) {
+      setMemoryActionError(
+        err instanceof Error ? err.message : "Failed to update memory"
+      );
+    } finally {
+      setMemoryBusyId(null);
+    }
+  };
+
+  const handleDeleteMemory = async (memoryId: string) => {
+    if (!isAuthenticated || memoryBusyId) return;
+
+    setMemoryBusyId(memoryId);
+    setMemoryActionError(null);
+    try {
+      await deleteMemory(memoryId);
+      setMemories((prev) => prev.filter((item) => item.memory_id !== memoryId));
+      if (editingMemoryId === memoryId) {
+        setEditingMemoryId(null);
+      }
+    } catch (err) {
+      setMemoryActionError(
+        err instanceof Error ? err.message : "Failed to delete memory"
+      );
+    } finally {
+      setMemoryBusyId(null);
+    }
+  };
+
+  const handleClearAllMemories = async () => {
+    if (!isAuthenticated || memoryBusyId === "__all__") return;
+
+    setMemoryBusyId("__all__");
+    setMemoryActionError(null);
+    try {
+      await clearMemories();
+      setMemories([]);
+      setEditingMemoryId(null);
+      setConfirmClearAll(false);
+    } catch (err) {
+      setMemoryActionError(
+        err instanceof Error ? err.message : "Failed to clear memories"
+      );
+    } finally {
+      setMemoryBusyId(null);
+    }
   };
 
   // Discard unsaved local edits and revert to last saved state
@@ -569,7 +698,7 @@ export default function SettingsModal({
                     <div className="setting-row">
                       <div>
                         <h3>Enable memory</h3>
-                        <p>Let Axiom build context across conversations.</p>
+                        <p>Use saved memories and instructions across conversations.</p>
                       </div>
                       <Toggle
                         label="Enable memory"
@@ -581,7 +710,7 @@ export default function SettingsModal({
                     <div className={`setting-row ${!draft.memoryEnabled ? "setting-disabled" : ""}`}>
                       <div>
                         <h3>Long-term memory</h3>
-                        <p>Keep useful details beyond a single session.</p>
+                        <p>Automatically save useful details and rules from chats.</p>
                       </div>
                       <Toggle
                         label="Long-term memory"
@@ -590,6 +719,75 @@ export default function SettingsModal({
                         onChange={(val) => updateDraft({ longTermMemory: val })}
                       />
                     </div>
+
+                    {isAuthenticated && (
+                      <form
+                        onSubmit={handleAddMemory}
+                        style={{
+                          marginTop: "16px",
+                          padding: "12px",
+                          borderRadius: "8px",
+                          background: "var(--surface)",
+                          border: "1px solid var(--border)",
+                          display: "flex",
+                          flexDirection: "column",
+                          gap: "8px",
+                        }}
+                      >
+                        <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
+                          <select
+                            aria-label="New memory category"
+                            value={newMemoryCategory}
+                            onChange={(e) => setNewMemoryCategory(e.target.value)}
+                            style={{
+                              padding: "6px 8px",
+                              borderRadius: "6px",
+                              background: "var(--bg)",
+                              color: "var(--text)",
+                              border: "1px solid var(--border)",
+                              fontSize: "12px",
+                            }}
+                          >
+                            {MEMORY_CATEGORY_OPTIONS.map((opt) => (
+                              <option key={opt.value} value={opt.value}>
+                                {opt.label}
+                              </option>
+                            ))}
+                          </select>
+                          <input
+                            type="text"
+                            aria-label="Add instruction or memory"
+                            placeholder="Add a persistent rule or memory (e.g. Always use Python examples)"
+                            value={newMemoryText}
+                            onChange={(e) => setNewMemoryText(e.target.value)}
+                            style={{
+                              flex: 1,
+                              minWidth: "200px",
+                              padding: "6px 10px",
+                              borderRadius: "6px",
+                              background: "var(--bg)",
+                              color: "var(--text)",
+                              border: "1px solid var(--border)",
+                              fontSize: "13px",
+                            }}
+                          />
+                          <button
+                            type="submit"
+                            className="settings-save"
+                            disabled={creatingMemory || !newMemoryText.trim()}
+                            style={{ padding: "6px 12px", fontSize: "12px" }}
+                          >
+                            {creatingMemory ? "Adding..." : "Add"}
+                          </button>
+                        </div>
+                      </form>
+                    )}
+
+                    {memoryActionError && (
+                      <p role="alert" style={{ color: "#f87171", fontSize: "12px", marginTop: "8px" }}>
+                        {memoryActionError}
+                      </p>
+                    )}
 
                     {memories.length === 0 ? (
                       <div className="memory-empty">
@@ -605,27 +803,152 @@ export default function SettingsModal({
                       </div>
                     ) : (
                       <div style={{ marginTop: "16px", display: "flex", flexDirection: "column", gap: "10px" }}>
-                        <h4 style={{ fontSize: "13px", fontWeight: 600, color: "var(--muted)", textTransform: "uppercase" }}>
-                          Stored Memories ({memories.length})
-                        </h4>
-                        {memories.map((m) => (
-                          <div
-                            key={m.memory_id}
-                            style={{
-                              padding: "12px",
-                              borderRadius: "8px",
-                              background: "var(--surface)",
-                              border: "1px solid var(--border)",
-                              fontSize: "13px",
-                            }}
-                          >
-                            <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "4px" }}>
-                              <span style={{ fontWeight: 600, color: "var(--accent)" }}>{m.category}</span>
-                              <span style={{ fontSize: "11px", color: "var(--muted)" }}>{m.key}</span>
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
+                          <h4 style={{ fontSize: "13px", fontWeight: 600, color: "var(--muted)", textTransform: "uppercase", margin: 0 }}>
+                            Stored Memories ({memories.length})
+                          </h4>
+                          {isAuthenticated && (
+                            confirmClearAll ? (
+                              <div style={{ display: "flex", gap: "6px", alignItems: "center" }}>
+                                <button
+                                  type="button"
+                                  className="settings-discard"
+                                  disabled={memoryBusyId === "__all__"}
+                                  onClick={handleClearAllMemories}
+                                  style={{ padding: "4px 8px", fontSize: "11px", color: "#f87171", borderColor: "#f87171" }}
+                                >
+                                  {memoryBusyId === "__all__" ? "Clearing..." : "Confirm clear"}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="settings-discard"
+                                  disabled={memoryBusyId === "__all__"}
+                                  onClick={() => setConfirmClearAll(false)}
+                                  style={{ padding: "4px 8px", fontSize: "11px" }}
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                className="settings-discard"
+                                onClick={() => setConfirmClearAll(true)}
+                                style={{ padding: "4px 10px", fontSize: "11px" }}
+                              >
+                                Clear all
+                              </button>
+                            )
+                          )}
+                        </div>
+                        {memories.map((m) => {
+                          const isEditing = editingMemoryId === m.memory_id;
+                          const isBusy = memoryBusyId === m.memory_id;
+                          return (
+                            <div
+                              key={m.memory_id}
+                              style={{
+                                padding: "12px",
+                                borderRadius: "8px",
+                                background: "var(--surface)",
+                                border: "1px solid var(--border)",
+                                fontSize: "13px",
+                              }}
+                            >
+                              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "6px", gap: "8px" }}>
+                                <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                                  <span style={{ fontWeight: 600, color: "var(--accent)" }}>{m.category}</span>
+                                  <span style={{ fontSize: "11px", color: "var(--muted)" }}>{m.key}</span>
+                                </div>
+                                {isAuthenticated && !isEditing && (
+                                  <div style={{ display: "flex", gap: "6px" }}>
+                                    <button
+                                      type="button"
+                                      className="settings-discard"
+                                      disabled={isBusy}
+                                      onClick={() => startEditingMemory(m)}
+                                      style={{ padding: "2px 8px", fontSize: "11px" }}
+                                    >
+                                      Edit
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="settings-discard"
+                                      disabled={isBusy}
+                                      onClick={() => handleDeleteMemory(m.memory_id)}
+                                      style={{ padding: "2px 8px", fontSize: "11px", color: "#f87171" }}
+                                    >
+                                      {isBusy ? "..." : "Delete"}
+                                    </button>
+                                  </div>
+                                )}
+                              </div>
+                              {isEditing ? (
+                                <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+                                  <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                                    <select
+                                      aria-label="Edit memory category"
+                                      value={editingMemoryCategory}
+                                      onChange={(e) => setEditingMemoryCategory(e.target.value)}
+                                      style={{
+                                        padding: "4px 8px",
+                                        borderRadius: "6px",
+                                        background: "var(--bg)",
+                                        color: "var(--text)",
+                                        border: "1px solid var(--border)",
+                                        fontSize: "12px",
+                                      }}
+                                    >
+                                      {MEMORY_CATEGORY_OPTIONS.map((opt) => (
+                                        <option key={opt.value} value={opt.value}>
+                                          {opt.label}
+                                        </option>
+                                      ))}
+                                    </select>
+                                    <input
+                                      type="text"
+                                      aria-label="Edit memory text"
+                                      value={editingMemoryText}
+                                      onChange={(e) => setEditingMemoryText(e.target.value)}
+                                      style={{
+                                        flex: 1,
+                                        minWidth: "180px",
+                                        padding: "4px 8px",
+                                        borderRadius: "6px",
+                                        background: "var(--bg)",
+                                        color: "var(--text)",
+                                        border: "1px solid var(--border)",
+                                        fontSize: "13px",
+                                      }}
+                                    />
+                                  </div>
+                                  <div style={{ display: "flex", gap: "6px", justifyContent: "flex-end" }}>
+                                    <button
+                                      type="button"
+                                      className="settings-discard"
+                                      disabled={isBusy}
+                                      onClick={() => setEditingMemoryId(null)}
+                                      style={{ padding: "4px 8px", fontSize: "11px" }}
+                                    >
+                                      Cancel
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="settings-save"
+                                      disabled={isBusy || !editingMemoryText.trim()}
+                                      onClick={() => handleSaveMemoryEdit(m.memory_id)}
+                                      style={{ padding: "4px 10px", fontSize: "11px" }}
+                                    >
+                                      {isBusy ? "Saving..." : "Save"}
+                                    </button>
+                                  </div>
+                                </div>
+                              ) : (
+                                <p style={{ margin: 0, color: "var(--text)" }}>{m.memory}</p>
+                              )}
                             </div>
-                            <p style={{ margin: 0, color: "var(--text)" }}>{m.memory}</p>
-                          </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     )}
                   </>

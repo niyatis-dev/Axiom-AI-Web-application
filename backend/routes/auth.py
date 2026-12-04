@@ -10,6 +10,7 @@ from fastapi.responses import RedirectResponse
 from backend.core.database import (
     users_collection,
     conversation_collection,
+    document_collection,
     memory_collection,
     settings_collection
 )
@@ -442,6 +443,7 @@ def update_me(request: ProfileUpdateRequest, username: str = Depends(get_current
     if username_changed:
         # Update foreign keys in other collections
         conversation_collection.update_many({"user_id": username}, {"$set": {"user_id": new_username}})
+        document_collection.update_many({"user_id": username}, {"$set": {"user_id": new_username}})
         memory_collection.update_many({"user_id": username}, {"$set": {"user_id": new_username}})
         settings_collection.update_one({"user_id": username}, {"$set": {"user_id": new_username}})
         
