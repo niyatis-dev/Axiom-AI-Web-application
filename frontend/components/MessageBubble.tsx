@@ -316,9 +316,14 @@ export default function MessageBubble({
                 </code>
               );
             },
-            ul: ({ children }) => <ul style={{ paddingLeft: "20px", margin: "8px 0" }}>{children}</ul>,
-            ol: ({ children }) => <ol style={{ paddingLeft: "20px", margin: "8px 0" }}>{children}</ol>,
+            ul: ({ children }) => <ul style={{ paddingLeft: "20px", margin: "8px 0", listStyleType: "disc" }}>{children}</ul>,
+            ol: ({ children }) => <ol style={{ paddingLeft: "20px", margin: "8px 0", listStyleType: "decimal" }}>{children}</ol>,
             li: ({ children }) => <li style={{ margin: "4px 0" }}>{children}</li>,
+            table: ({ children }) => (
+              <div className="markdown-table-wrap">
+                <table>{children}</table>
+              </div>
+            ),
           }}
         >
           {content}

@@ -76,10 +76,10 @@ def detect_tools(user_message, context=None) -> list[str]:
     if context is None:
         context = []
         
-    # Extract only the last 3 messages for context (preventing context bloat)
+    # Extract only the last 6 messages for context (preventing context bloat)
     history_str = "\n".join([
         f"{msg.get('role', 'unknown').capitalize()}: {msg.get('content', '')}"
-        for msg in context[-3:]
+        for msg in context[-6:]
     ])
     
     system_prompt = """

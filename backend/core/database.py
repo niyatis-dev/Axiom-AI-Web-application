@@ -44,7 +44,7 @@ def create_conversation(user_id: str, title: str = "New Chat") -> dict:
     new_doc["conversation_id"] = doc_id
     return new_doc
 
-def get_conversation(conversation_id: str, user_id: str = None) -> dict:
+def get_conversation(conversation_id: str, user_id: str = None, message_limit: int | None = None) -> dict:
     obj_id = _parse_object_id(conversation_id)
     if not obj_id:
         return None
@@ -53,7 +53,8 @@ def get_conversation(conversation_id: str, user_id: str = None) -> dict:
     if user_id:
         query["user_id"] = user_id
 
-    doc = conversation_collection.find_one(query)
+    projection = {"messages": {"$slice": -message_limit}} if message_limit and message_limit > 0 else None
+    doc = conversation_collection.find_one(query, projection)
     if doc:
         doc["_id"] = str(doc["_id"])
         doc["conversation_id"] = doc["_id"]

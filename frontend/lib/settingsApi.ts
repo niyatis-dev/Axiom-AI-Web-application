@@ -52,6 +52,82 @@ export const fetchMemories = async (category?: string) => {
   return await response.json();
 };
 
+export interface CreateMemoryPayload {
+  memory: string;
+  category?: string;
+  key?: string;
+  memory_type?: "single_value" | "multi_value";
+}
+
+export interface UpdateMemoryPayload {
+  memory?: string;
+  category?: string;
+  key?: string;
+}
+
+export const createMemory = async (payload: CreateMemoryPayload) => {
+  const response = await fetch(`${API_URL}/memories`, {
+    method: "POST",
+    headers: getAuthHeaders("application/json"),
+    body: JSON.stringify(payload),
+  });
+  throwIfUnauthorized(response);
+  if (!response.ok) {
+    const errorData = await response.json().catch(() => null);
+    throw new Error(errorData?.detail || "Failed to create memory");
+  }
+  return await response.json();
+};
+
+export const updateMemory = async (
+  memoryId: string,
+  payload: UpdateMemoryPayload
+) => {
+  const response = await fetch(
+    `${API_URL}/memories/${encodeURIComponent(memoryId)}`,
+    {
+      method: "PATCH",
+      headers: getAuthHeaders("application/json"),
+      body: JSON.stringify(payload),
+    }
+  );
+  throwIfUnauthorized(response);
+  if (!response.ok) {
+    const errorData = await response.json().catch(() => null);
+    throw new Error(errorData?.detail || "Failed to update memory");
+  }
+  return await response.json();
+};
+
+export const deleteMemory = async (memoryId: string) => {
+  const response = await fetch(
+    `${API_URL}/memories/${encodeURIComponent(memoryId)}`,
+    {
+      method: "DELETE",
+      headers: getAuthHeaders(),
+    }
+  );
+  throwIfUnauthorized(response);
+  if (!response.ok) {
+    const errorData = await response.json().catch(() => null);
+    throw new Error(errorData?.detail || "Failed to delete memory");
+  }
+  return await response.json();
+};
+
+export const clearMemories = async () => {
+  const response = await fetch(`${API_URL}/memories`, {
+    method: "DELETE",
+    headers: getAuthHeaders(),
+  });
+  throwIfUnauthorized(response);
+  if (!response.ok) {
+    const errorData = await response.json().catch(() => null);
+    throw new Error(errorData?.detail || "Failed to clear memories");
+  }
+  return await response.json();
+};
+
 // Convenience wrappers used elsewhere in the codebase.
 export const fetchUserSettings = async () => {
   return await fetchSettings();

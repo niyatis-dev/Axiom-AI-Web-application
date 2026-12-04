@@ -679,7 +679,94 @@
 }
 .assistant-content strong {
   color: var(--text);
-  font-weight: 500;
+  font-weight: 600;
+}
+.assistant-content h1,
+.assistant-content h2,
+.assistant-content h3,
+.assistant-content h4 {
+  font-family: "Manrope", sans-serif;
+  color: var(--text);
+  font-weight: 600;
+  line-height: 1.35;
+  margin: 22px 0 10px;
+}
+.assistant-content h1:first-child,
+.assistant-content h2:first-child,
+.assistant-content h3:first-child,
+.assistant-content h4:first-child {
+  margin-top: 0;
+}
+.assistant-content h1 {
+  font-size: 1.35em;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+}
+.assistant-content h2 {
+  font-size: 1.18em;
+  padding-bottom: 5px;
+  border-bottom: 1px solid var(--border);
+}
+.assistant-content h3 {
+  font-size: 1.05em;
+}
+.assistant-content h4 {
+  font-size: 0.98em;
+}
+.assistant-content hr {
+  border: none;
+  border-top: 1px solid var(--border);
+  margin: 20px 0;
+}
+.assistant-content blockquote {
+  border-left: 3px solid var(--accent);
+  padding: 6px 14px;
+  margin: 14px 0;
+  color: var(--muted);
+  background: color-mix(in srgb, var(--surface) 60%, transparent);
+  border-radius: 0 6px 6px 0;
+}
+.assistant-content a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.markdown-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  margin: 16px 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+.markdown-table-wrap table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.94em;
+  line-height: 1.55;
+}
+.markdown-table-wrap th,
+.markdown-table-wrap td {
+  padding: 10px 14px;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--border);
+  border-right: 1px solid var(--border);
+}
+.markdown-table-wrap th:last-child,
+.markdown-table-wrap td:last-child {
+  border-right: none;
+}
+.markdown-table-wrap thead th {
+  background: var(--sidebar);
+  color: var(--text);
+  font-weight: 600;
+}
+.markdown-table-wrap tbody tr:nth-child(even) {
+  background: color-mix(in srgb, var(--sidebar) 35%, transparent);
+}
+.markdown-table-wrap tbody tr:last-child td {
+  border-bottom: none;
 }
 .routine-steps {
   margin: 24px 0 25px;
