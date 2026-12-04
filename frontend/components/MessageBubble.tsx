@@ -6,9 +6,13 @@ import remarkGfm from "remark-gfm";
 import rehypeHighlight from "rehype-highlight";
 import "highlight.js/styles/github-dark.css";
 import { Icon, Mark } from "@/components/FigmaIcons";
-import { useChat } from "@/context/ChatContext";
+import { useChat, GeneratedFileAttachment } from "@/context/ChatContext";
 import { useAuth } from "@/context/AuthContext";
-import { getDocumentPreviewApi } from "@/lib/api";
+import {
+  getDocumentPreviewApi,
+  getGeneratedFilePreviewApi,
+  downloadGeneratedFileApi,
+} from "@/lib/api";
 import {
   getAttachmentFileType,
   getImageDataUrl,
@@ -27,6 +31,14 @@ interface MessageBubbleProps {
     type?: string;
     content?: string;
   };
+  generatedFile?: GeneratedFileAttachment;
+}
+
+function formatFileSize(bytes?: number): string {
+  if (!bytes || bytes <= 0) return "";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
 export default function MessageBubble({
@@ -34,6 +46,7 @@ export default function MessageBubble({
   content,
   index,
   document,
+  generatedFile,
 }: MessageBubbleProps) {
   const isUser = role === "user";
   const { regenerateResponse, editMessage } = useChat();
@@ -50,10 +63,39 @@ export default function MessageBubble({
   } | null>(null);
   const [isLoadingImage, setIsLoadingImage] = useState(false);
   const [imageLoadFailed, setImageLoadFailed] = useState(false);
+  const [generatedPreview, setGeneratedPreview] = useState<{
+    fileId: string;
+    content?: string;
+    mimeType?: string;
+    previewText?: string;
+    failed?: boolean;
+  } | null>(null);
+  const [showTextPreview, setShowTextPreview] = useState(false);
+  const [isDownloading, setIsDownloading] = useState(false);
+  const [downloadError, setDownloadError] = useState<string | null>(null);
 
   const isImage = Boolean(document && isImageAttachment(document));
   const documentId = document?.document_id;
   const inlineImageContent = document?.content;
+  const generatedFileId = generatedFile?.file_id;
+  const isGeneratedImage = Boolean(
+    generatedFile &&
+      isImageAttachment({
+        document_id: generatedFile.file_id,
+        filename: generatedFile.filename,
+        mime_type: generatedFile.mime_type,
+        type: generatedFile.type,
+      })
+  );
+  const isLoadingGeneratedPreview = Boolean(
+    !isUser &&
+      generatedFileId &&
+      isGeneratedImage &&
+      generatedPreview?.fileId !== generatedFileId
+  );
+  const generatedPreviewFailed = Boolean(
+    generatedPreview?.fileId === generatedFileId && generatedPreview?.failed
+  );
 
   useEffect(() => {
     setImageLoadFailed(false);
@@ -94,6 +136,51 @@ export default function MessageBubble({
       cancelled = true;
     };
   }, [isUser, documentId, isImage, inlineImageContent]);
+
+  useEffect(() => {
+    if (isUser || !generatedFileId || !isGeneratedImage) {
+      return;
+    }
+
+    let cancelled = false;
+
+    getGeneratedFilePreviewApi(generatedFileId)
+      .then((res) => {
+        if (cancelled) return;
+        if (res?.content) {
+          setGeneratedPreview({
+            fileId: generatedFileId,
+            content: res.content,
+            mimeType: res.mime_type,
+          });
+        } else {
+          setGeneratedPreview({ fileId: generatedFileId, failed: true });
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setGeneratedPreview({ fileId: generatedFileId, failed: true });
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isUser, generatedFileId, isGeneratedImage]);
+
+  const handleDownloadGeneratedFile = async () => {
+    if (!generatedFile || isDownloading) return;
+    setIsDownloading(true);
+    setDownloadError(null);
+    try {
+      await downloadGeneratedFileApi(generatedFile.file_id, generatedFile.filename);
+    } catch (e: unknown) {
+      const msg = e instanceof Error ? e.message : "Download failed";
+      setDownloadError(msg);
+    } finally {
+      setIsDownloading(false);
+    }
+  };
 
   const userName = user?.username || "You";
   const avatarLetter = (userName || "Y").charAt(0).toUpperCase();
@@ -328,6 +415,91 @@ export default function MessageBubble({
         >
           {content}
         </ReactMarkdown>
+
+        {generatedFile && (() => {
+          const genDocMeta = {
+            document_id: generatedFile.file_id,
+            filename: generatedFile.filename,
+            mime_type: generatedFile.mime_type,
+            type: generatedFile.type,
+          };
+          const genTypeLabel = getAttachmentFileType(genDocMeta);
+          const genSizeLabel = formatFileSize(generatedFile.size_bytes);
+          const activePreview =
+            generatedPreview?.fileId === generatedFile.file_id ? generatedPreview : null;
+          const genImageSrc = isGeneratedImage
+            ? getImageDataUrl(genDocMeta, activePreview?.content, activePreview?.mimeType)
+            : null;
+          const textSnippet = generatedFile.preview_text || activePreview?.previewText || "";
+
+          return (
+            <div className="generated-file-card">
+              {isGeneratedImage && !generatedPreviewFailed && (
+                <div className="generated-file-image-wrap">
+                  {genImageSrc ? (
+                    <img
+                      src={genImageSrc}
+                      alt={generatedFile.filename}
+                      className="message-attachment-thumb"
+                      onError={() =>
+                        setGeneratedPreview((prev) =>
+                          prev ? { ...prev, failed: true } : { fileId: generatedFile.file_id, failed: true }
+                        )
+                      }
+                    />
+                  ) : isLoadingGeneratedPreview ? (
+                    <div className="message-attachment-loading">Loading preview...</div>
+                  ) : null}
+                </div>
+              )}
+
+              <div className="generated-file-header">
+                <div className="message-document-icon">
+                  <Icon name="file" size={16} />
+                </div>
+                <div className="message-attachment-info" style={{ flex: 1 }}>
+                  <span className="message-attachment-name" title={generatedFile.filename}>
+                    {generatedFile.filename}
+                  </span>
+                  <span className="message-attachment-type">
+                    {genTypeLabel}
+                    {genSizeLabel ? ` • ${genSizeLabel}` : ""}
+                    {" • Edited output"}
+                  </span>
+                </div>
+                <div className="generated-file-actions">
+                  {!isGeneratedImage && textSnippet && (
+                    <button
+                      type="button"
+                      className="generated-file-btn secondary"
+                      onClick={() => setShowTextPreview((prev) => !prev)}
+                    >
+                      <Icon name="eye" size={14} />
+                      <span>{showTextPreview ? "Hide preview" : "Preview"}</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="generated-file-btn primary"
+                    onClick={handleDownloadGeneratedFile}
+                    disabled={isDownloading}
+                  >
+                    <Icon name="download" size={14} />
+                    <span>{isDownloading ? "Downloading..." : "Download"}</span>
+                  </button>
+                </div>
+              </div>
+
+              {!isGeneratedImage && showTextPreview && textSnippet && (
+                <pre className="generated-file-text-preview">{textSnippet}</pre>
+              )}
+
+              {downloadError && (
+                <div className="generated-file-error">{downloadError}</div>
+              )}
+            </div>
+          );
+        })()}
       </div>
 
       <div className="message-actions">

@@ -12,6 +12,7 @@ from backend.core.database import (
     get_user_settings,
     get_active_memories,
     get_document,
+    save_generated_file,
     update_conversation_active_document
 )
 
@@ -31,6 +32,7 @@ from backend.agents.datetime_tool import (
 from backend.agents.web_search import search_web
 from backend.core.axiom_personality import AXIOM_PERSONALITY
 from backend.core.document_processor import validate_image_content
+from backend.core.document_editor import EDIT_TRIGGER_VERBS, UNSUPPORTED_REQUEST_PATTERNS, process_document_edit_request
 from backend.core.groq_client import create_groq_client
 from backend.core.verifier import verify_tool_result, reformulate_with_feedback
 
@@ -939,6 +941,63 @@ def chat(
 
         """
 
+    # -----------------------
+    # Document Edit Gate (Phase 1)
+    # -----------------------
+    prechecked_relevance = None
+    has_edit_cues = bool(
+        active_document_id
+        and (
+            EDIT_TRIGGER_VERBS.search(user_input or "")
+            or any(re.search(pat, user_input or "", re.IGNORECASE) for pat, _, _ in UNSUPPORTED_REQUEST_PATTERNS)
+        )
+    )
+    if has_edit_cues:
+        prechecked_relevance = True if document_id else _is_document_relevant(raw_messages)
+        if prechecked_relevance:
+            if not doc:
+                doc = get_document(active_document_id, user_id=user_id)
+            if doc:
+                edit_outcome = process_document_edit_request(user_input, doc, llm_client=client)
+                if edit_outcome.get("handled"):
+                    generated_file_meta = None
+                    if edit_outcome.get("success") and edit_outcome.get("output"):
+                        out = edit_outcome["output"]
+                        generated_file_meta = save_generated_file(
+                            user_id=user_id,
+                            filename=out["filename"],
+                            mime_type=out["mime_type"],
+                            file_type=out["type"],
+                            content_bytes=out["bytes"],
+                            source_document_id=str(doc.get("document_id") or active_document_id),
+                            preview_text=out.get("preview_text"),
+                        )
+                    ai_reply = edit_outcome["reply"]
+                    save_message(
+                        conversation_id,
+                        "assistant",
+                        ai_reply,
+                        user_id=user_id,
+                        generated_file=generated_file_meta,
+                    )
+                    if background_tasks is not None and memory_enabled and allow_long_term_memory:
+                        background_tasks.add_task(
+                            extract_and_save_memories,
+                            user_id,
+                            user_input,
+                            recent_context,
+                        )
+                    response_payload = {
+                        "response": ai_reply,
+                        "conversation_id": conversation_id,
+                        "title": current_title,
+                    }
+                    if generated_file_meta:
+                        response_payload["generated_file"] = generated_file_meta
+                    return response_payload
+        else:
+            doc = None
+
     tools = detect_tools(
         user_input,
         context=raw_messages
@@ -1169,9 +1228,12 @@ def chat(
     text_document_message = None
 
     if active_document_id:
-        is_relevant = True
-        if not document_id:
-            is_relevant = _is_document_relevant(raw_messages)
+        if prechecked_relevance is not None:
+            is_relevant = prechecked_relevance
+        else:
+            is_relevant = True
+            if not document_id:
+                is_relevant = _is_document_relevant(raw_messages)
 
         if is_relevant:
             if not doc:

@@ -1159,6 +1159,82 @@
   letter-spacing: 0.4px;
   text-transform: uppercase;
 }
+.generated-file-card {
+  margin-top: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  overflow: hidden;
+  max-width: 460px;
+}
+.generated-file-image-wrap {
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+}
+.generated-file-image-wrap .message-attachment-thumb {
+  max-width: 100%;
+  max-height: 260px;
+  object-fit: contain;
+  margin: 0 auto;
+}
+.generated-file-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  flex-wrap: wrap;
+}
+.generated-file-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+.generated-file-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  border: 1px solid var(--border);
+}
+.generated-file-btn.primary {
+  background: var(--accent-bg);
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+}
+.generated-file-btn.primary:hover:not(:disabled) {
+  background: var(--accent);
+  color: var(--bg);
+}
+.generated-file-btn.secondary {
+  background: var(--bg);
+  color: var(--body);
+}
+.generated-file-btn.secondary:hover:not(:disabled) {
+  color: var(--text);
+  background: var(--surface-hover);
+}
+.generated-file-text-preview {
+  margin: 0;
+  padding: 10px 12px;
+  border-top: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--body);
+  font-size: 12px;
+  line-height: 1.5;
+  max-height: 220px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.generated-file-error {
+  padding: 6px 12px 10px;
+  font-size: 12px;
+  color: var(--color-error);
+}
 .empty-state {
   min-height: 100%;
   padding: 65px 25px;

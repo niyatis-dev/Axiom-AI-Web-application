@@ -236,6 +236,38 @@ def validate_image_content(
     return expected_mime
 
 
+def get_document_raw_bytes(doc: dict) -> tuple[bytes | None, bool]:
+    """Recover original bytes for an uploaded document when available.
+
+    Returns ``(raw_bytes, is_exact_original)``.
+    Images store exact original bytes base64-encoded in ``content``.
+    Text documents preserve exact bytes in ``raw_content`` (Binary) when
+    uploaded after Phase 1; legacy text records fall back to UTF-8 encoded
+    extracted text with ``is_exact_original=False``.
+    """
+    if not doc:
+        return None, False
+
+    if doc.get("type") == "image":
+        encoded = doc.get("content") or ""
+        if not encoded:
+            return None, False
+        try:
+            return base64.b64decode(encoded, validate=True), True
+        except (ValueError, TypeError):
+            return None, False
+
+    raw_content = doc.get("raw_content")
+    if raw_content is not None:
+        return bytes(raw_content), True
+
+    text_content = doc.get("content")
+    if isinstance(text_content, str) and text_content:
+        return text_content.encode("utf-8"), False
+
+    return None, False
+
+
 async def process_document(file: UploadFile) -> dict:
     """
     Processes an uploaded file.
@@ -312,5 +344,6 @@ async def process_document(file: UploadFile) -> dict:
         return {
             "type": "text",
             "content": extracted_text.strip(),
-            "mime_type": file.content_type
+            "mime_type": file.content_type,
+            "raw_bytes": content_bytes,
         }
