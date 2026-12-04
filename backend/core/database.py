@@ -1,6 +1,7 @@
 from dotenv import load_dotenv
 from pymongo import MongoClient
 from bson.objectid import ObjectId
+from bson.binary import Binary
 from datetime import datetime, timezone
 import os
 
@@ -21,6 +22,12 @@ users_collection = db["users"]
 settings_collection = db["settings"]
 password_reset_collection = db["password_resets"]
 document_collection = db["documents"]
+generated_file_collection = db["generated_files"]
+
+try:
+    generated_file_collection.create_index("created_at", expireAfterSeconds=7 * 24 * 3600)
+except Exception:
+    pass
 
 def _parse_object_id(id_str: str):
     try:
@@ -105,7 +112,14 @@ def delete_conversation(conversation_id: str, user_id: str = None) -> bool:
     result = conversation_collection.delete_one(query)
     return result.deleted_count > 0
 
-def save_message(conversation_id: str, role: str, content: str, user_id: str = None, document: dict = None) -> bool:
+def save_message(
+    conversation_id: str,
+    role: str,
+    content: str,
+    user_id: str = None,
+    document: dict = None,
+    generated_file: dict = None,
+) -> bool:
     obj_id = _parse_object_id(conversation_id)
     if not obj_id:
         return False
@@ -118,6 +132,8 @@ def save_message(conversation_id: str, role: str, content: str, user_id: str = N
     }
     if document:
         message_item["document"] = document
+    if generated_file:
+        message_item["generated_file"] = generated_file
 
     query = {"_id": obj_id}
     if user_id:
@@ -272,7 +288,15 @@ def get_active_memories(user_id: str, category: str | None = None) -> list:
         })
     return memories
 
-def save_document(user_id: str, filename: str, mime_type: str, doc_type: str, content: str) -> dict:
+def save_document(
+    user_id: str,
+    filename: str,
+    mime_type: str,
+    doc_type: str,
+    content: str,
+    raw_bytes: bytes | None = None,
+    size_bytes: int | None = None,
+) -> dict:
     now = datetime.now(timezone.utc)
     doc = {
         "user_id": user_id,
@@ -282,9 +306,61 @@ def save_document(user_id: str, filename: str, mime_type: str, doc_type: str, co
         "content": content,
         "created_at": now
     }
+    if raw_bytes is not None and doc_type == "text":
+        doc["raw_content"] = Binary(raw_bytes)
+    if size_bytes is not None:
+        doc["size_bytes"] = size_bytes
     result = document_collection.insert_one(doc)
     doc["_id"] = str(result.inserted_id)
     doc["document_id"] = doc["_id"]
+    return doc
+
+
+def save_generated_file(
+    user_id: str,
+    filename: str,
+    mime_type: str,
+    file_type: str,
+    content_bytes: bytes,
+    source_document_id: str | None = None,
+    preview_text: str | None = None,
+) -> dict:
+    """Persist a one-time generated/edited file outside the uploaded documents collection."""
+    now = datetime.now(timezone.utc)
+    doc = {
+        "user_id": user_id,
+        "filename": filename,
+        "mime_type": mime_type,
+        "type": file_type,
+        "content": Binary(content_bytes),
+        "size_bytes": len(content_bytes),
+        "source_document_id": source_document_id,
+        "preview_text": preview_text,
+        "created_at": now,
+    }
+    result = generated_file_collection.insert_one(doc)
+    file_id = str(result.inserted_id)
+    return {
+        "file_id": file_id,
+        "filename": filename,
+        "mime_type": mime_type,
+        "type": file_type,
+        "size_bytes": len(content_bytes),
+        "preview_text": preview_text,
+    }
+
+
+def get_generated_file(file_id: str, user_id: str = None) -> dict | None:
+    obj_id = _parse_object_id(file_id)
+    if not obj_id:
+        return None
+    query = {"_id": obj_id}
+    if user_id:
+        query["user_id"] = user_id
+    doc = generated_file_collection.find_one(query)
+    if doc:
+        doc["_id"] = str(doc["_id"])
+        doc["file_id"] = doc["_id"]
     return doc
 
 def get_document(document_id: str, user_id: str = None) -> dict:

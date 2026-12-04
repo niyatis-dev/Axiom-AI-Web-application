@@ -11,6 +11,7 @@ from backend.core.database import (
     users_collection,
     conversation_collection,
     document_collection,
+    generated_file_collection,
     memory_collection,
     settings_collection
 )
@@ -444,6 +445,7 @@ def update_me(request: ProfileUpdateRequest, username: str = Depends(get_current
         # Update foreign keys in other collections
         conversation_collection.update_many({"user_id": username}, {"$set": {"user_id": new_username}})
         document_collection.update_many({"user_id": username}, {"$set": {"user_id": new_username}})
+        generated_file_collection.update_many({"user_id": username}, {"$set": {"user_id": new_username}})
         memory_collection.update_many({"user_id": username}, {"$set": {"user_id": new_username}})
         settings_collection.update_one({"user_id": username}, {"$set": {"user_id": new_username}})
         

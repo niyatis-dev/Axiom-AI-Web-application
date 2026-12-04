@@ -20,6 +20,15 @@ import {
   editMessageApi,
 } from "@/lib/api";
 
+export type GeneratedFileAttachment = {
+  file_id: string;
+  filename: string;
+  mime_type?: string;
+  type?: string;
+  size_bytes?: number;
+  preview_text?: string | null;
+};
+
 export type Message = {
   role: "user" | "assistant" | "system";
   content: string;
@@ -31,6 +40,7 @@ export type Message = {
     type?: string;
     content?: string; // base64 for images
   };
+  generated_file?: GeneratedFileAttachment;
 };
 
 export type ConversationSummary = {
@@ -278,6 +288,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         updated[updated.length - 1] = {
           role: "assistant",
           content: response.response,
+          generated_file: response.generated_file || undefined,
         };
         return updated;
       });

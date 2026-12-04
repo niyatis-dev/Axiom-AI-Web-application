@@ -191,3 +191,73 @@ export async function getDocumentPreviewApi(documentId: string) {
   }
   return data;
 }
+
+const generatedPreviewCache = new Map<
+  string,
+  {
+    file_id: string;
+    filename: string;
+    type: string;
+    mime_type?: string;
+    size_bytes?: number;
+    content?: string;
+    preview_text?: string;
+  }
+>();
+
+export async function getGeneratedFilePreviewApi(fileId: string) {
+  const token = getToken();
+  const cacheKey = `${token || "anon"}:${fileId}`;
+  const cached = generatedPreviewCache.get(cacheKey);
+  if (cached) {
+    return cached;
+  }
+
+  const response = await fetch(
+    `${API_URL}/documents/generated/${encodeURIComponent(fileId)}/preview`,
+    {
+      headers: getAuthHeaders(),
+    }
+  );
+
+  throwIfUnauthorized(response);
+  if (!response.ok) {
+    throw new Error("Failed to fetch generated file preview");
+  }
+
+  const data = await response.json();
+  if (data?.content || data?.preview_text) {
+    generatedPreviewCache.set(cacheKey, data);
+  }
+  return data;
+}
+
+export async function downloadGeneratedFileApi(
+  fileId: string,
+  filename: string
+): Promise<void> {
+  const response = await fetch(
+    `${API_URL}/documents/generated/${encodeURIComponent(fileId)}/download`,
+    {
+      headers: getAuthHeaders(),
+    }
+  );
+
+  throwIfUnauthorized(response);
+  if (!response.ok) {
+    throw new Error("Failed to download generated file");
+  }
+
+  const blob = await response.blob();
+  const objectUrl = URL.createObjectURL(blob);
+  try {
+    const link = document.createElement("a");
+    link.href = objectUrl;
+    link.download = filename || "edited_file";
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}

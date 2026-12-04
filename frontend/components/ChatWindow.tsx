@@ -39,10 +39,11 @@ export default function ChatWindow({
 
           {messages.map((message, index) => (
             <MessageBubble
-              key={`${index}-${message.document?.document_id || "plain"}`}
+              key={`${index}-${message.document?.document_id || message.generated_file?.file_id || "plain"}`}
               role={message.role}
               content={message.content}
               document={message.document}
+              generatedFile={message.generated_file}
               index={index}
               isLast={index === messages.length - 1}
             />
