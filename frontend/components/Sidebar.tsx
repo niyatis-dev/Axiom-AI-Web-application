@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useRef } from "react";
 import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
 import { useChat, ConversationSummary } from "@/context/ChatContext";
 import { Icon, Mark, SettingsIcon, SettingsTab } from "@/components/FigmaIcons";
@@ -53,6 +54,9 @@ export default function Sidebar({
 }: SidebarProps) {
   const { conversationId, recentConversations, loadConversation, startNewChat } = useChat();
   const { user, isAuthenticated, logout } = useAuth();
+  const pathname = usePathname();
+  const router = useRouter();
+  const isLibraryActive = pathname === "/library";
   const [profileMenu, setProfileMenu] = useState(false);
   const profileMenuRef = useRef<HTMLDivElement>(null);
 
@@ -85,6 +89,9 @@ export default function Sidebar({
             e.preventDefault();
             startNewChat();
             setIsOpen(false);
+            if (pathname !== "/") {
+              router.push("/");
+            }
           }}
         >
           <Mark />
@@ -121,12 +128,28 @@ export default function Sidebar({
         onClick={() => {
           startNewChat();
           setIsOpen(false);
+          if (pathname !== "/") {
+            router.push("/");
+          }
         }}
       >
         <Icon name="plus" size={17} />
         <span>New conversation</span>
         <span className="new-chat-hint">↗</span>
       </button>
+
+      {/* Primary Workspace Navigation */}
+      <nav className="sidebar-nav" aria-label="Workspace navigation">
+        <Link
+          href="/library"
+          className={`library-nav-link ${isLibraryActive ? "active" : ""}`}
+          onClick={() => setIsOpen(false)}
+        >
+          <Icon name="library" size={17} />
+          <span>Library</span>
+          {isLibraryActive && <i />}
+        </Link>
+      </nav>
 
       {/* Conversation History List */}
       <div className="conversation-list">
@@ -140,15 +163,18 @@ export default function Sidebar({
             <div className="conversation-group" key={groupName}>
               <h3>{groupName}</h3>
               {items.map((c) => {
-                const isActive = c.conversation_id === conversationId;
+                const isActive = pathname === "/" && c.conversation_id === conversationId;
                 return (
                   <button
                     type="button"
                     key={c.conversation_id}
                     className={`conversation-link ${isActive ? "active" : ""}`}
-                    onClick={() => {
-                      loadConversation(c.conversation_id);
+                    onClick={async () => {
+                      await loadConversation(c.conversation_id);
                       setIsOpen(false);
+                      if (pathname !== "/") {
+                        router.push("/");
+                      }
                     }}
                   >
                     <Icon name="chat" size={16} />

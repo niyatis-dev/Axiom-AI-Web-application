@@ -135,9 +135,39 @@ export async function editMessageApi(
   return response.json();
 }
 
-export async function uploadDocumentApi(file: File) {
+export interface SourceConversation {
+  conversation_id: string;
+  title: string;
+}
+
+export interface LibraryDocument {
+  document_id: string;
+  filename: string;
+  type: "image" | "text" | string;
+  file_type: string;
+  mime_type?: string;
+  size_bytes?: number;
+  created_at?: string | null;
+  source_conversation?: SourceConversation | null;
+}
+
+export interface LibraryDocumentPreview extends LibraryDocument {
+  content?: string; // base64 for images
+  preview_text?: string; // extracted text for documents
+  preview_truncated?: boolean;
+  total_characters?: number;
+  has_exact_original?: boolean;
+}
+
+export async function uploadDocumentApi(
+  file: File,
+  conversationId?: string | null
+) {
   const formData = new FormData();
   formData.append("file", file);
+  if (conversationId) {
+    formData.append("conversation_id", conversationId);
+  }
 
   const response = await fetch(`${API_URL}/documents/upload`, {
     method: "POST",
@@ -165,6 +195,22 @@ const documentPreviewCache = new Map<
   }
 >();
 
+const documentDetailCache = new Map<string, LibraryDocumentPreview>();
+
+export function invalidateDocumentCache(documentId: string) {
+  const suffix = `:${documentId}`;
+  for (const key of Array.from(documentPreviewCache.keys())) {
+    if (key.endsWith(suffix)) {
+      documentPreviewCache.delete(key);
+    }
+  }
+  for (const key of Array.from(documentDetailCache.keys())) {
+    if (key.endsWith(suffix)) {
+      documentDetailCache.delete(key);
+    }
+  }
+}
+
 export async function getDocumentPreviewApi(documentId: string) {
   const token = getToken();
   const cacheKey = `${token || "anon"}:${documentId}`;
@@ -182,7 +228,12 @@ export async function getDocumentPreviewApi(documentId: string) {
 
   throwIfUnauthorized(response);
   if (!response.ok) {
-    throw new Error("Failed to fetch document preview");
+    const err = await response.json().catch(() => ({}));
+    const error = new Error(err.detail || "Failed to fetch document preview") as Error & {
+      status?: number;
+    };
+    error.status = response.status;
+    throw error;
   }
 
   const data = await response.json();
@@ -190,6 +241,162 @@ export async function getDocumentPreviewApi(documentId: string) {
     documentPreviewCache.set(cacheKey, data);
   }
   return data;
+}
+
+export async function getLibraryDocumentsApi(params?: {
+  q?: string;
+  type?: "image" | "text" | "";
+  file_type?: string;
+}): Promise<LibraryDocument[]> {
+  const searchParams = new URLSearchParams();
+  if (params?.q?.trim()) searchParams.set("q", params.q.trim());
+  if (params?.type) searchParams.set("type", params.type);
+  if (params?.file_type) searchParams.set("file_type", params.file_type);
+
+  const query = searchParams.toString();
+  const url = query ? `${API_URL}/documents?${query}` : `${API_URL}/documents`;
+  const response = await fetch(url, {
+    headers: getAuthHeaders(),
+  });
+
+  throwIfUnauthorized(response);
+  if (!response.ok) {
+    const err = await response.json().catch(() => ({}));
+    throw new Error(err.detail || "Failed to fetch library files");
+  }
+
+  return response.json();
+}
+
+export async function getLibraryDocumentPreviewApi(
+  documentId: string
+): Promise<LibraryDocumentPreview> {
+  const token = getToken();
+  const cacheKey = `${token || "anon"}:${documentId}`;
+  const cached = documentDetailCache.get(cacheKey);
+  if (cached) {
+    return cached;
+  }
+
+  const response = await fetch(
+    `${API_URL}/documents/${encodeURIComponent(documentId)}/preview`,
+    {
+      headers: getAuthHeaders(),
+    }
+  );
+
+  throwIfUnauthorized(response);
+  if (!response.ok) {
+    const err = await response.json().catch(() => ({}));
+    const error = new Error(err.detail || "Failed to load file details") as Error & {
+      status?: number;
+    };
+    error.status = response.status;
+    throw error;
+  }
+
+  const data: LibraryDocumentPreview = await response.json();
+  documentDetailCache.set(cacheKey, data);
+  return data;
+}
+
+function parseDownloadFilename(
+  headerValue: string | null,
+  fallback: string
+): string {
+  if (!headerValue) return fallback;
+  const match = /filename="([^"]+)"/i.exec(headerValue);
+  return match?.[1] || fallback;
+}
+
+export async function downloadDocumentApi(
+  documentId: string,
+  filename: string
+): Promise<void> {
+  const response = await fetch(
+    `${API_URL}/documents/${encodeURIComponent(documentId)}/download`,
+    {
+      headers: getAuthHeaders(),
+    }
+  );
+
+  throwIfUnauthorized(response);
+  if (!response.ok) {
+    const err = await response.json().catch(() => ({}));
+    throw new Error(err.detail || "Failed to download original file");
+  }
+
+  const resolvedFilename = parseDownloadFilename(
+    response.headers.get("Content-Disposition"),
+    filename || "uploaded_file"
+  );
+  const blob = await response.blob();
+  const objectUrl = URL.createObjectURL(blob);
+  try {
+    const link = document.createElement("a");
+    link.href = objectUrl;
+    link.download = resolvedFilename;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
+export async function openDocumentOriginalApi(
+  documentId: string,
+  filename: string
+): Promise<void> {
+  const response = await fetch(
+    `${API_URL}/documents/${encodeURIComponent(documentId)}/download?inline=true`,
+    {
+      headers: getAuthHeaders(),
+    }
+  );
+
+  throwIfUnauthorized(response);
+  if (!response.ok) {
+    const err = await response.json().catch(() => ({}));
+    throw new Error(err.detail || "Failed to open original file");
+  }
+
+  const resolvedFilename = parseDownloadFilename(
+    response.headers.get("Content-Disposition"),
+    filename || "uploaded_file"
+  );
+  const blob = await response.blob();
+  const objectUrl = URL.createObjectURL(blob);
+  const opened = window.open(objectUrl, "_blank", "noopener,noreferrer");
+  if (!opened) {
+    const link = document.createElement("a");
+    link.href = objectUrl;
+    link.download = resolvedFilename;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(objectUrl);
+  } else {
+    setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
+  }
+}
+
+export async function deleteDocumentApi(documentId: string): Promise<void> {
+  const response = await fetch(
+    `${API_URL}/documents/${encodeURIComponent(documentId)}`,
+    {
+      method: "DELETE",
+      headers: getAuthHeaders(),
+    }
+  );
+
+  throwIfUnauthorized(response);
+  if (!response.ok) {
+    const err = await response.json().catch(() => ({}));
+    throw new Error(err.detail || "Failed to delete file");
+  }
+
+  invalidateDocumentCache(documentId);
 }
 
 const generatedPreviewCache = new Map<

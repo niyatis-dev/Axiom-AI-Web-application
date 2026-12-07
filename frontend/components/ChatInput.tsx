@@ -5,6 +5,7 @@ import { Icon } from "@/components/FigmaIcons";
 import { useChat } from "@/context/ChatContext";
 import { uploadDocumentApi } from "@/lib/api";
 import { getAttachmentFileType, getImageDataUrl, isImageAttachment } from "@/utils/attachment";
+import DocumentDetailModal from "@/components/DocumentDetailModal";
 
 interface ChatInputProps {
   input: string;
@@ -20,7 +21,8 @@ export default function ChatInput({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [isUploading, setIsUploading] = useState(false);
-  const { activeDocument, setActiveDocument } = useChat();
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const { activeDocument, setActiveDocument, conversationId } = useChat();
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -41,7 +43,7 @@ export default function ChatInput({
         base64Content = await base64Promise;
       }
 
-      const result = await uploadDocumentApi(file);
+      const result = await uploadDocumentApi(file, conversationId);
       setActiveDocument({
         document_id: result.document_id,
         filename: result.filename,
@@ -88,17 +90,24 @@ export default function ChatInput({
 
             return (
               <div className="attachment-chip">
-                {chipThumbUrl ? (
-                  <img
-                    src={chipThumbUrl}
-                    alt={activeDocument.filename}
-                    className="attachment-chip-thumb"
-                  />
-                ) : (
-                  <Icon name="file" size={14} />
-                )}
-                <span>{activeDocument.filename}</span>
-                <span className="attachment-chip-type">{chipFileType}</span>
+                <button
+                  type="button"
+                  className="attachment-chip-preview-btn"
+                  title={`Open ${activeDocument.filename}`}
+                  onClick={() => setPreviewOpen(true)}
+                >
+                  {chipThumbUrl ? (
+                    <img
+                      src={chipThumbUrl}
+                      alt={activeDocument.filename}
+                      className="attachment-chip-thumb"
+                    />
+                  ) : (
+                    <Icon name="file" size={14} />
+                  )}
+                  <span>{activeDocument.filename}</span>
+                  <span className="attachment-chip-type">{chipFileType}</span>
+                </button>
                 <button
                   type="button"
                   aria-label="Remove attachment"
@@ -167,6 +176,18 @@ export default function ChatInput({
           <span>Axiom can make mistakes. Check important information.</span>
         </div>
       </div>
+
+      <DocumentDetailModal
+        open={previewOpen && Boolean(activeDocument)}
+        target={activeDocument ?? null}
+        onClose={() => setPreviewOpen(false)}
+        onDeleted={(deletedId) => {
+          if (activeDocument?.document_id === deletedId) {
+            setActiveDocument(null);
+          }
+          setPreviewOpen(false);
+        }}
+      />
     </div>
   );
 }
