@@ -67,10 +67,62 @@ MAX_IMAGE_BASE64_BYTES = int(os.getenv("MAX_IMAGE_BASE64_BYTES", 3 * 1024 * 1024
 
 SUPPORTED_EXTENSIONS = SUPPORTED_TEXT_EXTENSIONS.union(SUPPORTED_IMAGE_EXTENSIONS)
 
+DOCUMENT_MIME_BY_EXTENSION = {
+    ".pdf": "application/pdf",
+    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".txt": "text/plain",
+    ".md": "text/markdown",
+    ".html": "text/html",
+    ".csv": "text/csv",
+    ".json": "application/json",
+    **IMAGE_MIME_BY_EXTENSION,
+}
+
+FILE_TYPE_LABELS = {
+    ".pdf": "PDF",
+    ".docx": "DOCX",
+    ".txt": "TXT",
+    ".md": "Markdown",
+    ".html": "HTML",
+    ".csv": "CSV",
+    ".json": "JSON",
+    ".png": "PNG",
+    ".jpg": "JPG",
+    ".jpeg": "JPEG",
+    ".webp": "WEBP",
+}
+
 
 def get_extension(filename: str) -> str:
-    _, ext = os.path.splitext(filename)
+    _, ext = os.path.splitext(filename or "")
     return ext.lower()
+
+
+def get_document_file_type(filename: str, mime_type: str | None = None, doc_type: str | None = None) -> str:
+    """Return a concise human-readable format label for an uploaded file."""
+    ext = get_extension(filename)
+    if ext in FILE_TYPE_LABELS:
+        return FILE_TYPE_LABELS[ext]
+    if ext:
+        return ext.lstrip(".").upper()
+    if mime_type and "/" in mime_type:
+        subtype = mime_type.split("/", 1)[1].split(";", 1)[0].strip()
+        if subtype:
+            return subtype.upper()
+    return "Image" if doc_type == "image" else "Document"
+
+
+def resolve_document_mime_type(filename: str, mime_type: str | None = None, doc_type: str | None = None) -> str:
+    """Resolve a reliable MIME type for downloading or displaying an uploaded file."""
+    ext = get_extension(filename)
+    if doc_type == "image" and ext in IMAGE_MIME_BY_EXTENSION:
+        return IMAGE_MIME_BY_EXTENSION[ext]
+    cleaned = (mime_type or "").split(";", 1)[0].strip().lower()
+    if cleaned and cleaned != "application/octet-stream":
+        return IMAGE_MIME_ALIASES.get(cleaned, cleaned)
+    if ext in DOCUMENT_MIME_BY_EXTENSION:
+        return DOCUMENT_MIME_BY_EXTENSION[ext]
+    return "application/octet-stream"
 
 
 def canonical_image_mime(filename: str) -> str:

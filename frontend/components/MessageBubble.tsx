@@ -14,10 +14,12 @@ import {
   downloadGeneratedFileApi,
 } from "@/lib/api";
 import {
+  formatFileSize,
   getAttachmentFileType,
   getImageDataUrl,
   isImageAttachment,
 } from "@/utils/attachment";
+import DocumentDetailModal from "@/components/DocumentDetailModal";
 
 interface MessageBubbleProps {
   role: "user" | "assistant" | "system";
@@ -32,13 +34,6 @@ interface MessageBubbleProps {
     content?: string;
   };
   generatedFile?: GeneratedFileAttachment;
-}
-
-function formatFileSize(bytes?: number): string {
-  if (!bytes || bytes <= 0) return "";
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
 export default function MessageBubble({
@@ -73,6 +68,7 @@ export default function MessageBubble({
   const [showTextPreview, setShowTextPreview] = useState(false);
   const [isDownloading, setIsDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState<string | null>(null);
+  const [attachmentModalOpen, setAttachmentModalOpen] = useState(false);
 
   const isImage = Boolean(document && isImageAttachment(document));
   const documentId = document?.document_id;
@@ -244,7 +240,13 @@ export default function MessageBubble({
 
             if (isImage && !imageLoadFailed) {
               return (
-                <div className="message-attachment-card is-image">
+                <button
+                  type="button"
+                  className="message-attachment-card is-image is-clickable"
+                  aria-label={`Open ${document.filename} preview`}
+                  title={`Open ${document.filename}`}
+                  onClick={() => setAttachmentModalOpen(true)}
+                >
                   {imageSrc ? (
                     <img
                       src={imageSrc}
@@ -263,12 +265,18 @@ export default function MessageBubble({
                       <span className="message-attachment-type">{fileTypeLabel} • Image</span>
                     </div>
                   </div>
-                </div>
+                </button>
               );
             }
 
             return (
-              <div className="message-attachment-card is-document">
+              <button
+                type="button"
+                className="message-attachment-card is-document is-clickable"
+                aria-label={`Open ${document.filename} preview`}
+                title={`Open ${document.filename}`}
+                onClick={() => setAttachmentModalOpen(true)}
+              >
                 <div className="message-document-card">
                   <div className="message-document-icon">
                     <Icon name="file" size={16} />
@@ -282,7 +290,7 @@ export default function MessageBubble({
                     </span>
                   </div>
                 </div>
-              </div>
+              </button>
             );
           })()}
 
@@ -351,6 +359,29 @@ export default function MessageBubble({
             <Icon name="edit" size={12} />
             Edit message
           </button>
+        )}
+
+        {document && (
+          <DocumentDetailModal
+            open={attachmentModalOpen}
+            target={{
+              document_id: document.document_id,
+              filename: document.filename,
+              mime_type: document.mime_type,
+              type: document.type,
+              content:
+                document.content ||
+                (fetchedImage?.documentId === document.document_id
+                  ? fetchedImage.content
+                  : undefined),
+            }}
+            onClose={() => setAttachmentModalOpen(false)}
+            onDeleted={() => {
+              if (isImage) {
+                setImageLoadFailed(true);
+              }
+            }}
+          />
         )}
       </article>
     );

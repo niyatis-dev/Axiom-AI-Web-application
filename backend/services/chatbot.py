@@ -1,5 +1,6 @@
 from groq import Groq
 from dotenv import load_dotenv
+from fastapi import HTTPException, status
 import re
 import base64
 import logging
@@ -13,7 +14,8 @@ from backend.core.database import (
     get_active_memories,
     get_document,
     save_generated_file,
-    update_conversation_active_document
+    update_conversation_active_document,
+    set_document_source_conversation_if_unset,
 )
 
 from backend.core.memory import (
@@ -716,15 +718,21 @@ def chat(
         conversation_id = conversation["_id"]
 
     # Document Resolution
-    active_document_id = document_id or (conversation.get("active_document_id") if conversation else None)
-    
-    if document_id and conversation:
-        update_conversation_active_document(conversation_id, document_id, user_id)
-        active_document_id = document_id
-        
     doc = None
     if document_id:
         doc = get_document(document_id, user_id=user_id)
+        if not doc:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Referenced document not found",
+            )
+
+    active_document_id = document_id or (conversation.get("active_document_id") if conversation else None)
+
+    if document_id and conversation:
+        update_conversation_active_document(conversation_id, document_id, user_id)
+        set_document_source_conversation_if_unset(document_id, conversation_id, user_id)
+        active_document_id = document_id
 
     user_document = None
     if document_id and doc:
