@@ -64,3 +64,33 @@ export function getImageDataUrl(
 
   return `data:${mimeType};base64,${content}`;
 }
+
+export function formatFileSize(bytes?: number | null): string {
+  if (!bytes || bytes <= 0) return "";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+export function formatUploadDate(
+  isoString?: string | null,
+  withTime: boolean = false
+): string {
+  if (!isoString) return "Unknown date";
+  const parsed = new Date(isoString);
+  if (Number.isNaN(parsed.getTime())) return "Unknown date";
+  if (withTime) {
+    return parsed.toLocaleString(undefined, {
+      year: "numeric",
+      month: "short",
+      day: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+    });
+  }
+  return parsed.toLocaleDateString(undefined, {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+  });
+}
