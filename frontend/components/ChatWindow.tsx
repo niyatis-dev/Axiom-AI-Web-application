@@ -3,7 +3,7 @@
 import React, { useEffect, useRef } from "react";
 import MessageBubble from "./MessageBubble";
 import { Mark, Icon } from "@/components/FigmaIcons";
-import { useChat, Message } from "@/context/ChatContext";
+import { Message } from "@/context/ChatContext";
 
 interface ChatWindowProps {
   messages: Message[];
@@ -39,10 +39,11 @@ export default function ChatWindow({
 
           {messages.map((message, index) => (
             <MessageBubble
-              key={index}
+              key={`${index}-${message.document?.document_id || message.generated_file?.file_id || "plain"}`}
               role={message.role}
               content={message.content}
               document={message.document}
+              generatedFile={message.generated_file}
               index={index}
               isLast={index === messages.length - 1}
             />

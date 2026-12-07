@@ -5,12 +5,13 @@ import urllib.parse
 import urllib.request
 import urllib.error
 import json
-import logging
-from fastapi import APIRouter, HTTPException, status, Request, Cookie
+from fastapi import APIRouter, HTTPException, status, Cookie
 from fastapi.responses import RedirectResponse
 from backend.core.database import (
     users_collection,
     conversation_collection,
+    document_collection,
+    generated_file_collection,
     memory_collection,
     settings_collection
 )
@@ -37,6 +38,10 @@ class AuthRequest(BaseModel):
     username: str
     password: str
     email: Optional[str] = None
+
+class LoginRequest(BaseModel):
+    username: str
+    password: str
 
 class ProfileUpdateRequest(BaseModel):
     username: str
@@ -139,23 +144,11 @@ def google_login():
 
 @router.get("/google/callback")
 def google_callback(
-    request: Request,
     code: Optional[str] = None,
     state: Optional[str] = None,
     error: Optional[str] = None,
     oauth_state: Optional[str] = Cookie(None)
 ):
-    print("STATE FROM GOOGLE:", state)
-    print("STATE FROM COOKIE:", oauth_state)
-
-    print("========== GOOGLE OAUTH DEBUG ==========")
-    print("REQUEST URL:", str(request.url))
-    print("REQUEST HOST:", request.headers.get("host"))
-    print("STATE FROM GOOGLE:", state)
-    print("STATE FROM COOKIE:", oauth_state)
-    print("ALL REQUEST COOKIES:", request.cookies)
-    print("========================================")
-
     if not oauth_state or state != oauth_state:
         raise HTTPException(status_code=400, detail="Invalid state parameter")
         
@@ -164,9 +157,6 @@ def google_callback(
     
     if not code or not state:
         raise HTTPException(status_code=400, detail="Missing code or state")
-        
-    if not oauth_state or state != oauth_state:
-        raise HTTPException(status_code=400, detail="Invalid state parameter")
         
     client_id = os.getenv("GOOGLE_CLIENT_ID")
     client_secret = os.getenv("GOOGLE_CLIENT_SECRET")
@@ -209,7 +199,6 @@ def google_callback(
     email = id_info.get("email")
     if email:
         email = email.strip().lower()
-    name = id_info.get("name")
     
     query = {"google_id": google_id} if not email else {
         "$or": [{"google_id": google_id}, {"email": {"$regex": f"^{re.escape(email)}$", "$options": "i"}}]
@@ -261,7 +250,9 @@ def google_callback(
     return response
 
 @router.post("/login")
-def login(username: str, password: str):
+def login(request: LoginRequest):
+    username = request.username
+    password = request.password
 
     user = users_collection.find_one(
         {
@@ -453,6 +444,8 @@ def update_me(request: ProfileUpdateRequest, username: str = Depends(get_current
     if username_changed:
         # Update foreign keys in other collections
         conversation_collection.update_many({"user_id": username}, {"$set": {"user_id": new_username}})
+        document_collection.update_many({"user_id": username}, {"$set": {"user_id": new_username}})
+        generated_file_collection.update_many({"user_id": username}, {"$set": {"user_id": new_username}})
         memory_collection.update_many({"user_id": username}, {"$set": {"user_id": new_username}})
         settings_collection.update_one({"user_id": username}, {"$set": {"user_id": new_username}})
         

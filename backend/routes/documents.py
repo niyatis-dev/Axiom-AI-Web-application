@@ -1,9 +1,12 @@
 import os
+import re
+import base64
 import logging
 from fastapi import APIRouter, HTTPException, UploadFile, File, Depends, status
+from fastapi.responses import Response
 from backend.core.security import get_current_username
 from backend.core.document_processor import process_document, SUPPORTED_EXTENSIONS, get_extension
-from backend.core.database import save_document
+from backend.core.database import save_document, get_document, get_generated_file
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -50,7 +53,9 @@ async def upload_document(
             filename=file.filename,
             mime_type=processed_data.get("mime_type", "application/octet-stream"),
             doc_type=processed_data["type"],
-            content=processed_data["content"]
+            content=processed_data["content"],
+            raw_bytes=processed_data.get("raw_bytes"),
+            size_bytes=len(content_bytes),
         )
         
         # Log observability data
@@ -66,7 +71,8 @@ async def upload_document(
         return {
             "document_id": doc["document_id"],
             "filename": doc["filename"],
-            "type": doc["type"]
+            "type": doc["type"],
+            "mime_type": doc.get("mime_type", ""),
         }
         
     except ValueError as e:
@@ -88,3 +94,84 @@ async def upload_document(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="The document could not be processed. Verify that the file is valid and try again.",
         )
+
+
+def _safe_download_filename(filename: str) -> str:
+    base = os.path.basename(filename or "edited_file")
+    cleaned = re.sub(r'[^A-Za-z0-9._-]+', "_", base).strip("._")
+    return cleaned or "edited_file"
+
+
+@router.get("/generated/{file_id}/preview")
+def get_generated_file_preview(
+    file_id: str,
+    username: str = Depends(get_current_username),
+):
+    gen = get_generated_file(file_id, user_id=username)
+    if not gen:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Generated file not found",
+        )
+
+    payload = {
+        "file_id": gen["file_id"],
+        "filename": gen["filename"],
+        "type": gen.get("type", ""),
+        "mime_type": gen.get("mime_type", ""),
+        "size_bytes": gen.get("size_bytes", 0),
+    }
+    if gen.get("type") == "image":
+        raw_bytes = bytes(gen.get("content") or b"")
+        payload["content"] = base64.b64encode(raw_bytes).decode("ascii")
+    elif gen.get("preview_text") is not None:
+        payload["preview_text"] = gen["preview_text"]
+    return payload
+
+
+@router.get("/generated/{file_id}/download")
+def download_generated_file(
+    file_id: str,
+    username: str = Depends(get_current_username),
+):
+    gen = get_generated_file(file_id, user_id=username)
+    if not gen:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Generated file not found",
+        )
+
+    raw_bytes = bytes(gen.get("content") or b"")
+    safe_name = _safe_download_filename(gen.get("filename", "edited_file"))
+    mime_type = gen.get("mime_type") or "application/octet-stream"
+    return Response(
+        content=raw_bytes,
+        media_type=mime_type,
+        headers={
+            "Content-Disposition": f'attachment; filename="{safe_name}"',
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+@router.get("/{document_id}")
+def get_document_preview(
+    document_id: str,
+    username: str = Depends(get_current_username)
+):
+    doc = get_document(document_id, user_id=username)
+    if not doc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Document not found"
+        )
+
+    payload = {
+        "document_id": doc["document_id"],
+        "filename": doc["filename"],
+        "type": doc.get("type", ""),
+        "mime_type": doc.get("mime_type", ""),
+    }
+    if doc.get("type") == "image":
+        payload["content"] = doc.get("content", "")
+    return payload

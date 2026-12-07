@@ -1,10 +1,8 @@
 from groq import Groq
 from dotenv import load_dotenv
-import os
 import re
 import base64
 import logging
-import json
 
 from backend.core.database import (
     get_conversation,
@@ -12,16 +10,18 @@ from backend.core.database import (
     create_conversation,
     rename_conversation,
     get_user_settings,
+    get_active_memories,
     get_document,
+    save_generated_file,
     update_conversation_active_document
 )
 
 from backend.core.memory import (
-    search_memories
+    normalize_key,
+    save_memory,
+    search_memories,
 )
 from backend.core.memory_extractor import extract_memory
-from backend.core.memory import save_memory
-from backend.core.memory_classifier import classify_memory_query
 from backend.core.agent_router import detect_tool, detect_tools
 from backend.agents.calculator import calculate
 from backend.agents.datetime_tool import (
@@ -32,6 +32,7 @@ from backend.agents.datetime_tool import (
 from backend.agents.web_search import search_web
 from backend.core.axiom_personality import AXIOM_PERSONALITY
 from backend.core.document_processor import validate_image_content
+from backend.core.document_editor import EDIT_TRIGGER_VERBS, UNSUPPORTED_REQUEST_PATTERNS, process_document_edit_request
 from backend.core.groq_client import create_groq_client
 from backend.core.verifier import verify_tool_result, reformulate_with_feedback
 
@@ -159,20 +160,249 @@ def _qwen_image_completion(prompt_messages: list[dict]) -> str:
     return IMAGE_EMPTY_RESPONSE_REPLY
 
 
-def _memory_enrichment(user_id: str, user_input: str, memory_enabled: bool, is_image_document: bool) -> list:
-    """Return optional memories, isolating non-critical failures for image Q&A."""
+INSTRUCTION_MEMORY_TOKEN_BUDGET = 350
+TOTAL_MEMORY_TOKEN_BUDGET = 700
+SEMANTIC_MEMORY_LIMIT = 5
+MIN_EXTRACTION_CONFIDENCE = 0.70
+HISTORY_MESSAGE_WINDOW = 100
+CHAT_INPUT_TOKEN_BUDGET = 12000
+IMAGE_INPUT_TOKEN_BUDGET = 8000
+MAX_TOOL_RESULT_TOKENS = 2500
+MAX_TEXT_DOC_TOKENS = 4000
+MESSAGE_OVERHEAD_TOKENS = 4
+
+
+def _estimate_tokens(text: str) -> int:
+    if not text:
+        return 0
+    return (len(text) + 3) // 4
+
+
+def _truncate_to_token_budget(
+    text: str,
+    max_tokens: int,
+    suffix: str = "\n\n[Truncated to fit context budget]",
+) -> str:
+    if not text or max_tokens <= 0:
+        return ""
+    if _estimate_tokens(text) <= max_tokens:
+        return text
+    max_chars = max(0, max_tokens * 4 - len(suffix))
+    return text[:max_chars].rstrip() + suffix
+
+
+def _pack_conversation_history(
+    raw_messages: list,
+    history_budget: int,
+    max_messages: int = HISTORY_MESSAGE_WINDOW,
+) -> list[dict]:
+    """Pack up to `max_messages` recent turns contiguously within `history_budget`."""
+    candidates = [
+        {
+            "role": m.get("role", "user"),
+            "content": m.get("content")
+            if isinstance(m.get("content"), str)
+            else str(m.get("content") or ""),
+        }
+        for m in raw_messages[-max_messages:]
+        if m.get("role") in ("user", "assistant", "system")
+    ]
+    if not candidates:
+        return []
+
+    latest = candidates[-1]
+    packed_rev = [latest]
+    used_tokens = _estimate_tokens(latest["content"]) + MESSAGE_OVERHEAD_TOKENS
+
+    for msg in reversed(candidates[:-1]):
+        msg_tokens = _estimate_tokens(msg["content"]) + MESSAGE_OVERHEAD_TOKENS
+        if used_tokens + msg_tokens > history_budget:
+            break
+        packed_rev.append(msg)
+        used_tokens += msg_tokens
+
+    packed_rev.reverse()
+    return packed_rev
+
+
+def _is_context_length_error(exc: Exception) -> bool:
+    status_code = getattr(exc, "status_code", None)
+    message = str(exc).lower()
+    if status_code == 413:
+        return True
+    keywords = ("context", "token", "length", "too large", "context_length_exceeded")
+    if status_code == 400 and any(k in message for k in keywords):
+        return True
+    return any(k in message for k in ("context_length_exceeded", "request too large", "maximum context length"))
+
+
+def _trim_prompt_for_fallback(prompt_messages: list[dict]) -> list[dict]:
+    """Trim middle conversational history by half while preserving system messages and latest turn."""
+    if len(prompt_messages) <= 2:
+        return prompt_messages
+
+    leading_system = [prompt_messages[0]] if prompt_messages[0].get("role") == "system" else []
+    start_idx = len(leading_system)
+
+    trailing_system = []
+    end_idx = len(prompt_messages)
+    while end_idx > start_idx and prompt_messages[end_idx - 1].get("role") == "system":
+        trailing_system.insert(0, prompt_messages[end_idx - 1])
+        end_idx -= 1
+
+    history = prompt_messages[start_idx:end_idx]
+    if len(history) <= 1:
+        return prompt_messages
+
+    keep_count = max(1, len(history) // 2)
+    return leading_system + history[-keep_count:] + trailing_system
+
+
+def _format_memory_line(memory: dict) -> str:
+    return (
+        f"- Category: {memory.get('category', 'other')}, "
+        f"Key: {memory.get('key', '')}, "
+        f"Value: {memory.get('memory', '')}\n"
+    )
+
+
+def _select_memories_within_budget(instructions: list, semantic_memories: list) -> list:
+    """Combine standing behavioral instructions and semantic memories within token caps."""
+    selected = []
+    seen = set()
+    instruction_tokens = 0
+    total_tokens = 0
+
+    for mem in instructions:
+        value = (mem.get("memory") or "").strip()
+        if not value:
+            continue
+        dedupe_key = (normalize_key(mem.get("key")), value.lower())
+        if dedupe_key in seen or value.lower() in seen:
+            continue
+        cost = _estimate_tokens(_format_memory_line(mem))
+        if instruction_tokens > 0 and instruction_tokens + cost > INSTRUCTION_MEMORY_TOKEN_BUDGET:
+            continue
+        if total_tokens + cost > TOTAL_MEMORY_TOKEN_BUDGET:
+            continue
+        seen.add(dedupe_key)
+        seen.add(value.lower())
+        selected.append(mem)
+        instruction_tokens += cost
+        total_tokens += cost
+
+    for mem in semantic_memories:
+        value = (mem.get("memory") or "").strip()
+        if not value:
+            continue
+        dedupe_key = (normalize_key(mem.get("key")), value.lower())
+        if dedupe_key in seen or value.lower() in seen:
+            continue
+        cost = _estimate_tokens(_format_memory_line(mem))
+        if total_tokens + cost > TOTAL_MEMORY_TOKEN_BUDGET:
+            break
+        seen.add(dedupe_key)
+        seen.add(value.lower())
+        selected.append(mem)
+        total_tokens += cost
+
+    return selected
+
+
+def _normalize_extracted_items(extracted) -> list[dict]:
+    if not extracted:
+        return []
+    items = extracted if isinstance(extracted, list) else [extracted]
+    qualified = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        text = (item.get("memory") or "").strip()
+        if not text:
+            continue
+        try:
+            confidence = float(item.get("confidence", 0.80))
+        except (TypeError, ValueError):
+            confidence = 0.80
+        if confidence < MIN_EXTRACTION_CONFIDENCE:
+            continue
+        qualified.append(item)
+    return qualified
+
+
+def _extract_and_save_inline(
+    user_id: str,
+    user_input: str,
+    recent_context: list | None = None,
+) -> list[str]:
+    extracted = (
+        extract_memory(user_input, context=recent_context)
+        if recent_context
+        else extract_memory(user_input)
+    )
+    saved_ids = []
+    for item in _normalize_extracted_items(extracted):
+        saved_id = save_memory(user_id, item)
+        if saved_id:
+            saved_ids.append(saved_id)
+    return saved_ids
+
+
+def extract_and_save_memories(
+    user_id: str,
+    user_input: str,
+    recent_context: list | None = None,
+) -> list[str]:
+    """Background-safe wrapper for post-turn memory extraction and persistence."""
+    try:
+        return _extract_and_save_inline(user_id, user_input, recent_context=recent_context)
+    except Exception as exc:
+        logger.warning(
+            "[Memory] background extraction skipped: exception_type=%s (%s)",
+            type(exc).__name__,
+            exc,
+        )
+        return []
+
+
+def _memory_enrichment(
+    user_id: str,
+    user_input: str,
+    memory_enabled: bool,
+    is_image_document: bool,
+    allow_long_term_memory: bool = True,
+    recent_context: list | None = None,
+    defer_extraction: bool = False,
+) -> list:
+    """Extract (when inline and allowed) and retrieve standing instructions + relevant memories."""
     if not memory_enabled:
         return []
 
     def enrich() -> list:
-        memory = extract_memory(user_input)
-        if memory.get("memory"):
-            save_memory(user_id, memory)
+        if allow_long_term_memory and not defer_extraction:
+            _extract_and_save_inline(user_id, user_input, recent_context=recent_context)
 
-        memory_category = classify_memory_query(user_input)
-        if memory_category == "none":
-            return []
-        return search_memories(user_id, user_input, memory_category)
+        instructions = get_active_memories(user_id, category="instruction") or []
+
+        semantic_memories = []
+        try:
+            semantic_memories = (
+                search_memories(
+                    user_id,
+                    user_input,
+                    category=None,
+                    limit=SEMANTIC_MEMORY_LIMIT,
+                )
+                or []
+            )
+        except Exception as search_exc:
+            logger.warning(
+                "[Memory] semantic search skipped: exception_type=%s (%s)",
+                type(search_exc).__name__,
+                search_exc,
+            )
+
+        return _select_memories_within_budget(instructions, semantic_memories)
 
     try:
         return enrich()
@@ -220,12 +450,18 @@ def _is_document_relevant(raw_messages: list) -> bool:
         return True
 
 
+def _fallback_conversation_title(user_input: str) -> str:
+    words = user_input.strip().split()
+    return " ".join(words[:5]) if words else "New Chat"
+
+
 def generate_conversation_title(user_input: str) -> str:
     try:
         response = client.chat.completions.create(
             model="openai/gpt-oss-20b",
             temperature=0.5,
-            max_tokens=25,
+            max_tokens=120,
+            reasoning_effort="low",
             messages=[
                 {
                     "role": "system",
@@ -245,18 +481,17 @@ def generate_conversation_title(user_input: str) -> str:
             ]
         )
 
-        raw_title = response.choices[0].message.content.strip()
+        raw_title = (response.choices[0].message.content or "").strip()
         clean_title = raw_title.replace('"', '').replace("'", "").replace('`', '').strip()
         words = clean_title.split()
 
         if len(words) > 5:
             clean_title = " ".join(words[:5])
 
-        return clean_title if clean_title else "New Chat"
+        return clean_title if clean_title else _fallback_conversation_title(user_input)
 
     except Exception:
-        words = user_input.strip().split()
-        return " ".join(words[:5]) if words else "New Chat"
+        return _fallback_conversation_title(user_input)
 
 def _extract_calculator_expression(text: str) -> str:
     """
@@ -337,7 +572,7 @@ def _extract_search_query(text: str) -> str:
 
 def reformulate_query(user_input: str, tool: str, raw_messages: list, doc: dict = None) -> str:
     history = []
-    for m in raw_messages[-3:]:
+    for m in raw_messages[-6:]:
         content = m["content"]
         if isinstance(content, list):
             text_parts = [p["text"] for p in content if p.get("type") == "text"]
@@ -452,7 +687,14 @@ def _run_multitool_pipeline(user_input: str, tools: list[str], raw_messages: lis
 # Chat Loop
 # -----------------------
 
-def chat(user_id: str, conversation_id: str, message: str, timezone: str = None, document_id: str = None):
+def chat(
+    user_id: str,
+    conversation_id: str,
+    message: str,
+    timezone: str = None,
+    document_id: str = None,
+    background_tasks=None,
+):
 
     user_input = message
 
@@ -462,7 +704,8 @@ def chat(user_id: str, conversation_id: str, message: str, timezone: str = None,
     if conversation_id:
         conversation = get_conversation(
             conversation_id,
-            user_id=user_id
+            user_id=user_id,
+            message_limit=HISTORY_MESSAGE_WINDOW,
         )
 
     if not conversation:
@@ -506,7 +749,8 @@ def chat(user_id: str, conversation_id: str, message: str, timezone: str = None,
     # Get updated conversation history
     conversation = get_conversation(
         conversation_id,
-        user_id=user_id
+        user_id=user_id,
+        message_limit=HISTORY_MESSAGE_WINDOW,
     )
 
     raw_messages = conversation.get(
@@ -562,37 +806,56 @@ def chat(user_id: str, conversation_id: str, message: str, timezone: str = None,
         True
     )
 
-    # Memory must only be used when explicitly enabled
+    personality = ai_settings.get(
+        "personality",
+        "adaptive"
+    )
+
     memory_enabled = memory_settings.get(
         "memory_enabled",
-        False
+        True
+    )
+
+    allow_long_term_memory = memory_settings.get(
+        "allow_long_term_memory",
+        True
     )
 
     settings_text = (
         f"- Response detail: {response_length}\n"
-        f"- Markdown: {'enabled' if markdown_enabled else 'disabled'}"
+        f"- Markdown: {'enabled' if markdown_enabled else 'disabled'}\n"
+        f"- Personality: {personality}"
     )
 
     # Memory enrichment remains unchanged for ordinary chat. For an image
     # turn it is optional context, so its failures must not prevent Qwen from
     # answering the image question.
     is_image_document = bool(doc and doc.get("type") == "image")
+    recent_context = raw_messages[-4:-1] if len(raw_messages) > 1 else None
     memories = _memory_enrichment(
         user_id,
         user_input,
         memory_enabled,
         is_image_document,
+        allow_long_term_memory=allow_long_term_memory,
+        recent_context=recent_context,
+        defer_extraction=background_tasks is not None,
     )
 
+    instruction_text = ""
     memory_text = ""
 
     for memory in memories:
+        line = _format_memory_line(memory)
+        if memory.get("category") == "instruction":
+            instruction_text += line
+        else:
+            memory_text += line
 
-        memory_text += (
-            f"- Category: {memory['category']}, "
-            f"Key: {memory['key']}, "
-            f"Value: {memory['memory']}\n"
-        )
+    if not instruction_text:
+        instruction_text = "None\n"
+    if not memory_text:
+        memory_text = "None\n"
 
     # -----------------------
     # Build Prompt
@@ -609,6 +872,16 @@ def chat(user_id: str, conversation_id: str, message: str, timezone: str = None,
 
         {settings_text}
 
+        ==================================================
+
+        PERSISTENT USER INSTRUCTIONS
+
+        Follow these standing user preferences by default across
+        conversations, unless the user explicitly overrides them
+        in the current turn or they conflict with safety/system
+        rules or the saved AI settings above.
+
+        {instruction_text}
         ==================================================
 
         LONG-TERM MEMORY
@@ -629,11 +902,12 @@ def chat(user_id: str, conversation_id: str, message: str, timezone: str = None,
 
         PROMPT PRIORITY
 
-        1. Safety/system constraints
-        2. Explicit user request for response style
+        1. Safety/system constraints and tool-grounding rules
+        2. Explicit user request or temporary override in the current conversation
         3. User's saved AI settings (above)
-        4. Axiom's personality
-        5. General response-quality guidance
+        4. Persistent user instructions (above; newest wins if two conflict)
+        5. Axiom's personality and relevant long-term memory
+        6. General response-quality guidance
 
         ==================================================
 
@@ -667,25 +941,62 @@ def chat(user_id: str, conversation_id: str, message: str, timezone: str = None,
 
         """
 
-    prompt_messages = [
-        {
-            "role": "system",
-            "content": MASTER_PROMPT
-        }
-    ]
-
-    formatted_history = [
-        {
-            "role": m.get("role", "user"),
-            "content": m.get("content") if isinstance(m.get("content"), str) else str(m.get("content") or "")
-        }
-        for m in raw_messages[-10:]
-        if m.get("role") in ("user", "assistant", "system")
-    ]
-
-    prompt_messages.extend(
-        formatted_history
+    # -----------------------
+    # Document Edit Gate (Phase 1)
+    # -----------------------
+    prechecked_relevance = None
+    has_edit_cues = bool(
+        active_document_id
+        and (
+            EDIT_TRIGGER_VERBS.search(user_input or "")
+            or any(re.search(pat, user_input or "", re.IGNORECASE) for pat, _, _ in UNSUPPORTED_REQUEST_PATTERNS)
+        )
     )
+    if has_edit_cues:
+        prechecked_relevance = True if document_id else _is_document_relevant(raw_messages)
+        if prechecked_relevance:
+            if not doc:
+                doc = get_document(active_document_id, user_id=user_id)
+            if doc:
+                edit_outcome = process_document_edit_request(user_input, doc, llm_client=client)
+                if edit_outcome.get("handled"):
+                    generated_file_meta = None
+                    if edit_outcome.get("success") and edit_outcome.get("output"):
+                        out = edit_outcome["output"]
+                        generated_file_meta = save_generated_file(
+                            user_id=user_id,
+                            filename=out["filename"],
+                            mime_type=out["mime_type"],
+                            file_type=out["type"],
+                            content_bytes=out["bytes"],
+                            source_document_id=str(doc.get("document_id") or active_document_id),
+                            preview_text=out.get("preview_text"),
+                        )
+                    ai_reply = edit_outcome["reply"]
+                    save_message(
+                        conversation_id,
+                        "assistant",
+                        ai_reply,
+                        user_id=user_id,
+                        generated_file=generated_file_meta,
+                    )
+                    if background_tasks is not None and memory_enabled and allow_long_term_memory:
+                        background_tasks.add_task(
+                            extract_and_save_memories,
+                            user_id,
+                            user_input,
+                            recent_context,
+                        )
+                    response_payload = {
+                        "response": ai_reply,
+                        "conversation_id": conversation_id,
+                        "title": current_title,
+                    }
+                    if generated_file_meta:
+                        response_payload["generated_file"] = generated_file_meta
+                    return response_payload
+        else:
+            doc = None
 
     tools = detect_tools(
         user_input,
@@ -868,12 +1179,15 @@ def chat(user_id: str, conversation_id: str, message: str, timezone: str = None,
             else:
                 formatted_tool_result += "\n\nCRITICAL INSTRUCTION: If one or more tools failed, clearly state that the requested information for that part could not be found, and answer the rest using the successful tool results. You MUST use verified results only. Do not invent missing tool results or use your internal training data to fill in the missing parts."
 
+    tool_system_message = None
     if formatted_tool_result:
-
-        prompt_messages.append(
-            {
-                "role": "system",
-                "content": f"""
+        capped_tool_result = _truncate_to_token_budget(
+            formatted_tool_result,
+            MAX_TOOL_RESULT_TOKENS,
+        )
+        tool_system_message = {
+            "role": "system",
+            "content": f"""
 
                 A tool has provided information.
 
@@ -899,44 +1213,49 @@ def chat(user_id: str, conversation_id: str, message: str, timezone: str = None,
 
                 Tool result:
 
-                {formatted_tool_result}
+                {capped_tool_result}
 
                 """
-            }
-        )
+        }
 
-    # -----------------------
     # -----------------------
     # Document Context
     # -----------------------
     # doc is already resolved above
-        
+
     model_name = "openai/gpt-oss-120b"
     image_data_url = None
-    
+    text_document_message = None
+
     if active_document_id:
-        is_relevant = True
-        if not document_id:
-            is_relevant = _is_document_relevant(raw_messages)
-            
+        if prechecked_relevance is not None:
+            is_relevant = prechecked_relevance
+        else:
+            is_relevant = True
+            if not document_id:
+                is_relevant = _is_document_relevant(raw_messages)
+
         if is_relevant:
             if not doc:
                 doc = get_document(active_document_id, user_id=user_id)
             if doc:
                 if doc["type"] == "text":
-                    prompt_messages.append({
+                    capped_doc_content = _truncate_to_token_budget(
+                        doc.get("content") or "",
+                        MAX_TEXT_DOC_TOKENS,
+                    )
+                    text_document_message = {
                         "role": "system",
                         "content": (
                             f"ACTIVE DOCUMENT CONTEXT:\nFilename: {doc.get('filename')}\n"
                             f"{TEXT_DOCUMENT_GROUNDING_INSTRUCTION}\n\n"
-                            f"Content:\n{doc.get('content')}"
+                            f"Content:\n{capped_doc_content}"
                         )
-                    })
+                    }
                 elif doc["type"] == "image":
                     model_name = QWEN_IMAGE_MODEL
                     try:
                         image_data_url = _image_document_data_url(doc)
-                        _attach_image_to_latest_user_message(prompt_messages, image_data_url)
                     except ValueError as exc:
                         logger.warning(
                             "[Document Agent] stored image validation failed: document_id=%s exception_type=%s",
@@ -945,6 +1264,42 @@ def chat(user_id: str, conversation_id: str, message: str, timezone: str = None,
                         )
         else:
             doc = None
+
+    # -----------------------
+    # Token-Aware Context Packing
+    # -----------------------
+    input_budget = IMAGE_INPUT_TOKEN_BUDGET if model_name == QWEN_IMAGE_MODEL else CHAT_INPUT_TOKEN_BUDGET
+    fixed_tokens = _estimate_tokens(MASTER_PROMPT) + MESSAGE_OVERHEAD_TOKENS
+    if tool_system_message:
+        fixed_tokens += _estimate_tokens(tool_system_message["content"]) + MESSAGE_OVERHEAD_TOKENS
+    if text_document_message:
+        fixed_tokens += _estimate_tokens(text_document_message["content"]) + MESSAGE_OVERHEAD_TOKENS
+    if image_data_url:
+        fixed_tokens += _estimate_tokens(IMAGE_CONVERSATION_CONTINUITY_INSTRUCTION) + MESSAGE_OVERHEAD_TOKENS
+
+    history_budget = max(0, input_budget - fixed_tokens)
+    formatted_history = _pack_conversation_history(
+        raw_messages,
+        history_budget=history_budget,
+        max_messages=HISTORY_MESSAGE_WINDOW,
+    )
+
+    prompt_messages = [{"role": "system", "content": MASTER_PROMPT}]
+    prompt_messages.extend(formatted_history)
+    if tool_system_message:
+        prompt_messages.append(tool_system_message)
+    if text_document_message:
+        prompt_messages.append(text_document_message)
+    if image_data_url:
+        _attach_image_to_latest_user_message(prompt_messages, image_data_url)
+
+    logger.info(
+        "[Context] packed %d/%d recent messages (fixed_tokens~%d, history_budget~%d)",
+        len(formatted_history),
+        min(len(raw_messages), HISTORY_MESSAGE_WINDOW),
+        fixed_tokens,
+        history_budget,
+    )
 
     # -----------------------
     # Ask Groq
@@ -981,7 +1336,16 @@ def chat(user_id: str, conversation_id: str, message: str, timezone: str = None,
             if model_name != fallback_model and status_code != 401:
                 try:
                     logger.info(f"[Chatbot] Retrying chat completion with fallback model {fallback_model}")
-                    fallback_kwargs = {**completion_kwargs, "model": fallback_model}
+                    fallback_messages = (
+                        _trim_prompt_for_fallback(prompt_messages)
+                        if _is_context_length_error(exc)
+                        else prompt_messages
+                    )
+                    fallback_kwargs = {
+                        **completion_kwargs,
+                        "model": fallback_model,
+                        "messages": fallback_messages,
+                    }
                     response = client.chat.completions.create(**fallback_kwargs)
                     ai_reply = response.choices[0].message.content
                 except Exception as fallback_exc:
@@ -1005,6 +1369,14 @@ def chat(user_id: str, conversation_id: str, message: str, timezone: str = None,
         ai_reply,
         user_id=user_id
     )
+
+    if background_tasks is not None and memory_enabled and allow_long_term_memory:
+        background_tasks.add_task(
+            extract_and_save_memories,
+            user_id,
+            user_input,
+            recent_context,
+        )
 
     return {
         "response": ai_reply,

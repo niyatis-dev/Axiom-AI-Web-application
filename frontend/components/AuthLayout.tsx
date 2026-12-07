@@ -1,9 +1,7 @@
 "use client";
 
-import React, { useState } from "react";
-import Link from "next/link";
-import { Icon, Mark, SettingsIcon } from "@/components/FigmaIcons";
-import SettingsModal from "@/components/SettingsModal";
+import React from "react";
+import { Mark } from "@/components/FigmaIcons";
 
 interface AuthLayoutProps {
   title: string;
@@ -16,24 +14,11 @@ export default function AuthLayout({
   description,
   children,
 }: AuthLayoutProps) {
-  const [showAppearance, setShowAppearance] = useState(false);
-
   return (
     <main className="auth-page">
       {/* Top Header */}
       <header className="auth-header">
-        <Link href="/" className="auth-home-link">
-          <Icon name="arrowLeft" size={18} />
-          <span>Your conversations</span>
-        </Link>
-        <button
-          type="button"
-          className="auth-appearance"
-          onClick={() => setShowAppearance(true)}
-        >
-          <SettingsIcon tab="Appearance" />
-          <span>Appearance</span>
-        </button>
+        
       </header>
 
       {/* Main Two-Column Split Layout */}
@@ -62,11 +47,6 @@ export default function AuthLayout({
 
         {/* Right Side: Authentication Form Card */}
         <section className="auth-form-section">
-          <Link href="/" className="back-to-chat">
-            <Icon name="arrowLeft" size={16} />
-            Back to conversation
-          </Link>
-
           <div className="auth-form-wrap">
             <span className="auth-form-icon">
               <Mark size={32} />
@@ -83,15 +63,6 @@ export default function AuthLayout({
       <footer className="auth-footer">
         <span>© {new Date().getFullYear()} Axiom</span>
       </footer>
-
-      {/* Settings Modal (Appearance Tab) */}
-      {showAppearance && (
-        <SettingsModal
-          initialTab="Appearance"
-          open={showAppearance}
-          onClose={() => setShowAppearance(false)}
-        />
-      )}
     </main>
   );
 }

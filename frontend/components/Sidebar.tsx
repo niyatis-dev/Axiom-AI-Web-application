@@ -41,13 +41,12 @@ function groupConversations(conversations: ConversationSummary[]) {
     }
   }
 
-  return Object.entries(groups).filter(([_, items]) => items.length > 0);
+  return Object.entries(groups).filter(([, items]) => items.length > 0);
 }
 
 export default function Sidebar({
   isOpen,
   setIsOpen,
-  collapsed,
   setCollapsed,
   openSettings,
   openProfile,
@@ -92,7 +91,7 @@ export default function Sidebar({
           <span>
             axiom<span className="brand-period">.</span>
           </span>
-          <span className="version">V2</span>
+          
         </a>
         <button
           type="button"

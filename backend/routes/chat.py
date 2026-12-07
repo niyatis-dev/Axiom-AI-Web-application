@@ -1,4 +1,4 @@
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 from pydantic import BaseModel
 from typing import Optional
 from backend.services.chatbot import chat
@@ -8,11 +8,9 @@ from backend.core.database import (
     create_conversation,
     rename_conversation,
     delete_conversation,
-    edit_message,
     truncate_conversation_messages
 )
 from backend.core.security import get_current_username
-from fastapi import Depends
 
 router = APIRouter()
 
@@ -44,6 +42,7 @@ logger = logging.getLogger(__name__)
 @router.post("/chat")
 def chat_endpoint(
     request: ChatRequest,
+    background_tasks: BackgroundTasks,
     username: str = Depends(get_current_username)
 ):
     try:
@@ -52,7 +51,8 @@ def chat_endpoint(
             conversation_id=request.conversation_id,
             message=request.message,
             timezone=request.timezone,
-            document_id=request.document_id
+            document_id=request.document_id,
+            background_tasks=background_tasks,
         )
         return result
     except HTTPException:
@@ -136,6 +136,7 @@ def delete_single_conversation(
 def edit_conversation_message(
     conversation_id: str,
     request: EditMessageRequest,
+    background_tasks: BackgroundTasks,
     username: str = Depends(get_current_username)
 ):
     clean_content = request.new_content.strip()
@@ -175,7 +176,8 @@ def edit_conversation_message(
         chat_result = chat(
             user_id=username,
             conversation_id=conversation_id,
-            message=clean_content
+            message=clean_content,
+            background_tasks=background_tasks,
         )
     except HTTPException:
         raise

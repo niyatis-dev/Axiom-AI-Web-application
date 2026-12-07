@@ -112,7 +112,7 @@ export default function LoginPage() {
         </label>
 
         <button className="auth-submit" type="submit" disabled={loading}>
-          <span>{loading ? "Signing in..." : "Log in"}</span>
+          <span>{loading ? "Loging in..." : "Log in"}</span>
           <Icon name="arrowLeft" size={17} />
         </button>
       </form>
@@ -151,9 +151,8 @@ export default function LoginPage() {
 
       <p className="auth-switch">
         New to Axiom?{" "}
-        <Link href="/signup" style={{ color: "white" }}>
+        <Link href="/signup" style={{ color: "white" }} className="hover:underline">
           Create an account
-          <Icon name="chevron" size={13} />
         </Link>
       </p>
     </AuthLayout>
