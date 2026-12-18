@@ -171,12 +171,16 @@ def edit_conversation_message(
             detail="Failed to update conversation history"
         )
 
+    edited_doc = msg.get("document") if isinstance(msg.get("document"), dict) else None
+    edited_doc_id = edited_doc.get("document_id") if edited_doc else None
+
     try:
         # Generate new AI response using existing chatbot service
         chat_result = chat(
             user_id=username,
             conversation_id=conversation_id,
             message=clean_content,
+            document_id=edited_doc_id,
             background_tasks=background_tasks,
         )
     except HTTPException:

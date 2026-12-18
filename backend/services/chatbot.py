@@ -1,5 +1,6 @@
 from groq import Groq
 from dotenv import load_dotenv
+from fastapi import HTTPException, status
 import re
 import base64
 import logging
@@ -13,7 +14,8 @@ from backend.core.database import (
     get_active_memories,
     get_document,
     save_generated_file,
-    update_conversation_active_document
+    update_conversation_active_document,
+    set_document_source_conversation_if_unset,
 )
 
 from backend.core.memory import (
@@ -32,7 +34,12 @@ from backend.agents.datetime_tool import (
 from backend.agents.web_search import search_web
 from backend.core.axiom_personality import AXIOM_PERSONALITY
 from backend.core.document_processor import validate_image_content
-from backend.core.document_editor import EDIT_TRIGGER_VERBS, UNSUPPORTED_REQUEST_PATTERNS, process_document_edit_request
+from backend.core.document_editor import (
+    has_edit_intent,
+    has_explicit_document_reference,
+    is_edit_candidate_text,
+    process_document_edit_request,
+)
 from backend.core.groq_client import create_groq_client
 from backend.core.verifier import verify_tool_result, reformulate_with_feedback
 
@@ -415,10 +422,14 @@ def _memory_enrichment(
         return []
 
 
-def _is_document_relevant(raw_messages: list) -> bool:
+def _is_document_relevant(
+    raw_messages: list,
+    doc_filename: str | None = None,
+    doc_type: str | None = None,
+) -> bool:
     if len(raw_messages) <= 1:
         return True
-    
+
     history = []
     for m in raw_messages[-4:]:
         content = m["content"]
@@ -427,25 +438,38 @@ def _is_document_relevant(raw_messages: list) -> bool:
             content = " ".join(text_parts)
         history.append({"role": m["role"], "content": str(content)})
 
+    doc_hint = (
+        f"\nActive uploaded file in this conversation: {doc_filename} ({doc_type or 'file'})."
+        if doc_filename
+        else ""
+    )
+
     try:
         response = client.chat.completions.create(
             model="openai/gpt-oss-20b",
             temperature=0.0,
-            max_tokens=10,
+            max_tokens=80,
+            reasoning_effort="low",
             messages=[
                 {
                     "role": "system",
                     "content": (
-                        "You are an AI assistant analyzing a conversation with an uploaded document/image.\n"
+                        "You are an AI assistant analyzing a conversation with an uploaded document/image."
+                        f"{doc_hint}\n"
                         "Based on the conversation history, does the user's LATEST message refer to, "
-                        "follow up on, or implicitly require the uploaded document/image to be answered?\n"
+                        "follow up on, ask to edit, or implicitly require the uploaded document/image to be answered?\n"
                         "Answer ONLY 'yes' or 'no'."
                     )
                 },
                 *history
             ]
         )
-        return "yes" in response.choices[0].message.content.strip().lower()
+        answer = (response.choices[0].message.content or "").strip().lower()
+        if not answer:
+            return True
+        if "no" in answer and "yes" not in answer:
+            return False
+        return True
     except Exception:
         return True
 
@@ -716,15 +740,21 @@ def chat(
         conversation_id = conversation["_id"]
 
     # Document Resolution
-    active_document_id = document_id or (conversation.get("active_document_id") if conversation else None)
-    
-    if document_id and conversation:
-        update_conversation_active_document(conversation_id, document_id, user_id)
-        active_document_id = document_id
-        
     doc = None
     if document_id:
         doc = get_document(document_id, user_id=user_id)
+        if not doc:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Referenced document not found",
+            )
+
+    active_document_id = document_id or (conversation.get("active_document_id") if conversation else None)
+
+    if document_id and conversation:
+        update_conversation_active_document(conversation_id, document_id, user_id)
+        set_document_source_conversation_if_unset(document_id, conversation_id, user_id)
+        active_document_id = document_id
 
     user_document = None
     if document_id and doc:
@@ -945,19 +975,17 @@ def chat(
     # Document Edit Gate (Phase 1)
     # -----------------------
     prechecked_relevance = None
-    has_edit_cues = bool(
-        active_document_id
-        and (
-            EDIT_TRIGGER_VERBS.search(user_input or "")
-            or any(re.search(pat, user_input or "", re.IGNORECASE) for pat, _, _ in UNSUPPORTED_REQUEST_PATTERNS)
+    if active_document_id:
+        direct_doc_cue = bool(
+            document_id
+            or is_edit_candidate_text(user_input or "")
+            or has_explicit_document_reference(user_input or "")
         )
-    )
-    if has_edit_cues:
-        prechecked_relevance = True if document_id else _is_document_relevant(raw_messages)
+        prechecked_relevance = True if direct_doc_cue else _is_document_relevant(raw_messages)
         if prechecked_relevance:
             if not doc:
                 doc = get_document(active_document_id, user_id=user_id)
-            if doc:
+            if doc and has_edit_intent(user_input, doc):
                 edit_outcome = process_document_edit_request(user_input, doc, llm_client=client)
                 if edit_outcome.get("handled"):
                     generated_file_meta = None

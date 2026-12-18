@@ -21,7 +21,12 @@ export type IconName =
   | "check"
   | "arrowLeft"
   | "file"
-  | "download";
+  | "download"
+  | "library"
+  | "search"
+  | "trash"
+  | "external"
+  | "image";
 
 export function Icon({ name, size = 18, className = "" }: { name: IconName; size?: number; className?: string }) {
   const paths: Record<IconName, React.ReactNode> = {
@@ -93,6 +98,40 @@ export function Icon({ name, size = 18, className = "" }: { name: IconName; size
       <>
         <path d="M12 3v12m0 0-4-4m4 4 4-4" />
         <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
+      </>
+    ),
+    library: (
+      <>
+        <path d="M4 19V5a2 2 0 0 1 2-2h4v18H6a2 2 0 0 1-2-2Z" />
+        <path d="M10 3h4v18h-4V3Z" />
+        <path d="m14 5 5.2-1.2a1 1 0 0 1 1.2.8l2.5 14a1 1 0 0 1-.8 1.2L17 21 14 5Z" />
+      </>
+    ),
+    search: (
+      <>
+        <circle cx="11" cy="11" r="7" />
+        <path d="m20 20-3.5-3.5" />
+      </>
+    ),
+    trash: (
+      <>
+        <path d="M4 7h16M10 11v6M14 11v6" />
+        <path d="M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12" />
+        <path d="M9 7V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v3" />
+      </>
+    ),
+    external: (
+      <>
+        <path d="M14 4h6v6" />
+        <path d="M10 14 20 4" />
+        <path d="M20 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h4" />
+      </>
+    ),
+    image: (
+      <>
+        <rect x="3" y="4" width="18" height="16" rx="2.5" />
+        <circle cx="8.5" cy="9.5" r="1.5" />
+        <path d="m21 16-5-5-6 6-3-3-4 4" />
       </>
     ),
   };

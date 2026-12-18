@@ -296,6 +296,7 @@ def save_document(
     content: str,
     raw_bytes: bytes | None = None,
     size_bytes: int | None = None,
+    source_conversation_id: str | None = None,
 ) -> dict:
     now = datetime.now(timezone.utc)
     doc = {
@@ -310,10 +311,173 @@ def save_document(
         doc["raw_content"] = Binary(raw_bytes)
     if size_bytes is not None:
         doc["size_bytes"] = size_bytes
+    if source_conversation_id:
+        doc["source_conversation_id"] = source_conversation_id
     result = document_collection.insert_one(doc)
     doc["_id"] = str(result.inserted_id)
     doc["document_id"] = doc["_id"]
     return doc
+
+
+def set_document_source_conversation_if_unset(
+    document_id: str,
+    conversation_id: str,
+    user_id: str,
+) -> bool:
+    """Record the initial source conversation for an uploaded document if not already set."""
+    obj_id = _parse_object_id(document_id)
+    if not obj_id or not conversation_id or not user_id:
+        return False
+    result = document_collection.update_one(
+        {
+            "_id": obj_id,
+            "user_id": user_id,
+            "$or": [
+                {"source_conversation_id": {"$exists": False}},
+                {"source_conversation_id": None},
+                {"source_conversation_id": ""},
+            ],
+        },
+        {"$set": {"source_conversation_id": conversation_id}},
+    )
+    return result.modified_count > 0
+
+
+def _compute_document_size_bytes(doc: dict) -> int:
+    """Return stored size_bytes or derive an accurate fallback for legacy records."""
+    stored = doc.get("size_bytes")
+    if isinstance(stored, int) and stored >= 0:
+        return stored
+
+    raw_content = doc.get("raw_content")
+    if raw_content is not None:
+        return len(bytes(raw_content))
+
+    content = doc.get("content")
+    if doc.get("type") == "image" and isinstance(content, str) and content:
+        # Estimate/decode exact original binary size from base64 string
+        stripped = content.strip()
+        padding = len(stripped) - len(stripped.rstrip("="))
+        return max(0, (len(stripped) * 3) // 4 - padding)
+
+    if isinstance(content, str):
+        return len(content.encode("utf-8"))
+
+    return 0
+
+
+def get_document_conversation_map(user_id: str) -> tuple[dict[str, dict], dict[str, dict]]:
+    """Return (conversations_by_id, doc_id_to_source_conversation) for a user."""
+    cursor = conversation_collection.find(
+        {"user_id": user_id},
+        {
+            "title": 1,
+            "created_at": 1,
+            "updated_at": 1,
+            "active_document_id": 1,
+            "messages.document.document_id": 1,
+        },
+    ).sort("created_at", 1)
+
+    conversations_by_id: dict[str, dict] = {}
+    doc_to_conv: dict[str, dict] = {}
+
+    for conv in cursor:
+        conv_id = str(conv["_id"])
+        summary = {
+            "conversation_id": conv_id,
+            "title": conv.get("title") or "New Chat",
+        }
+        conversations_by_id[conv_id] = summary
+
+        for msg in conv.get("messages") or []:
+            msg_doc = msg.get("document") if isinstance(msg, dict) else None
+            msg_doc_id = msg_doc.get("document_id") if isinstance(msg_doc, dict) else None
+            if msg_doc_id and msg_doc_id not in doc_to_conv:
+                doc_to_conv[str(msg_doc_id)] = summary
+
+        active_doc_id = conv.get("active_document_id")
+        if active_doc_id and str(active_doc_id) not in doc_to_conv:
+            doc_to_conv[str(active_doc_id)] = summary
+
+    return conversations_by_id, doc_to_conv
+
+
+def resolve_document_source_conversation(
+    doc: dict,
+    user_id: str,
+    conversations_by_id: dict[str, dict] | None = None,
+    doc_to_conv: dict[str, dict] | None = None,
+) -> dict | None:
+    """Resolve {conversation_id, title} for an uploaded document if linked to an existing conversation."""
+    if conversations_by_id is None or doc_to_conv is None:
+        conversations_by_id, doc_to_conv = get_document_conversation_map(user_id)
+
+    source_conv_id = doc.get("source_conversation_id")
+    if source_conv_id and str(source_conv_id) in conversations_by_id:
+        return conversations_by_id[str(source_conv_id)]
+
+    doc_id = str(doc.get("document_id") or doc.get("_id") or "")
+    if doc_id and doc_id in doc_to_conv:
+        return doc_to_conv[doc_id]
+
+    return None
+
+
+def get_user_documents(user_id: str) -> list[dict]:
+    """Return metadata for all uploaded documents belonging to user_id, newest first."""
+    projection = {
+        "_id": 1,
+        "user_id": 1,
+        "filename": 1,
+        "mime_type": 1,
+        "type": 1,
+        "size_bytes": 1,
+        "created_at": 1,
+        "source_conversation_id": 1,
+    }
+    cursor = document_collection.find({"user_id": user_id}, projection).sort("created_at", -1)
+    conversations_by_id, doc_to_conv = get_document_conversation_map(user_id)
+
+    documents: list[dict] = []
+    for doc in cursor:
+        doc_id = str(doc["_id"])
+        doc["_id"] = doc_id
+        doc["document_id"] = doc_id
+
+        if not isinstance(doc.get("size_bytes"), int):
+            full_doc = document_collection.find_one(
+                {"_id": _parse_object_id(doc_id), "user_id": user_id},
+                {"type": 1, "size_bytes": 1, "raw_content": 1, "content": 1},
+            )
+            doc["size_bytes"] = _compute_document_size_bytes(full_doc or doc)
+
+        doc["source_conversation"] = resolve_document_source_conversation(
+            doc,
+            user_id=user_id,
+            conversations_by_id=conversations_by_id,
+            doc_to_conv=doc_to_conv,
+        )
+        documents.append(doc)
+
+    return documents
+
+
+def delete_document(document_id: str, user_id: str) -> bool:
+    """Delete an uploaded document owned by user_id and clear active conversation references."""
+    obj_id = _parse_object_id(document_id)
+    if not obj_id or not user_id:
+        return False
+
+    result = document_collection.delete_one({"_id": obj_id, "user_id": user_id})
+    if result.deleted_count <= 0:
+        return False
+
+    conversation_collection.update_many(
+        {"user_id": user_id, "active_document_id": document_id},
+        {"$unset": {"active_document_id": ""}},
+    )
+    return True
 
 
 def save_generated_file(
