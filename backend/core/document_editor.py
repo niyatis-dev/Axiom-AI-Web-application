@@ -185,21 +185,49 @@ UNSUPPORTED_REQUEST_PATTERNS: list[tuple[str, str, set[str]]] = [
 EDIT_TRIGGER_VERBS = re.compile(
     r"\b("
     r"crop|resize|rescale|scale\s+down|scale\s+up|rotate|flip|mirror|grayscale|greyscale|"
-    r"black\s+and\s+white|blur|brightness|contrast|sharpness|saturation|watermark|stamp|"
-    r"convert\s+(?:it|this|the\s+\w+)?\s*to|export\s+(?:it|this|as|to)|save\s+(?:it|this|as)|"
+    r"black\s+and\s+white|b&w|blur|brightness|contrast|sharpness|saturation|brighten|darken|sharpen|"
+    r"watermark|stamp|"
+    r"convert\s+(?:it|this|that|the\s+\w+)?\s*to|export\s+(?:it|this|that|as|to)|save\s+(?:it|this|that|as)|"
     r"minify|pretty[- ]?print|prettify|sort\s+keys|sort\s+rows|sort\s+by|deduplicate|"
     r"remove\s+duplicates?|drop\s+column|remove\s+column|rename\s+column|add\s+column|"
     r"select\s+column|keep\s+only\s+column|trim\s+whitespace|redact|"
     r"extract\s+page|delete\s+page|remove\s+page|reorder\s+page|reverse\s+page|"
-    r"replace\s+.+?\s+with|find\s+and\s+replace|append|prepend|remove\s+(?:all\s+)?(?:blank|empty)\s+lines|"
+    r"replac(?:e|ing)\s+.+?\s+with|find\s+and\s+replace|append|prepend|remove\s+(?:all\s+)?(?:blank|empty)\s+lines|"
     r"delete\s+key|remove\s+key|rename\s+key|set\s+key|update\s+title|remove\s+elements?|"
     r"(?:strip|remove)\s+(?:all\s+)?scripts?|strip\s+metadata|remove\s+metadata|"
     r"remove\s+(?:the\s+)?(?:background|person|object|watermark|logo)|inpaint|upscale|"
-    r"edit\s+(?:this|the)\s+(?:file|document|image|photo|picture|pdf|docx|html|csv|json|text|markdown)|"
-    r"modify\s+(?:this|the)\s+(?:file|document|image|photo|picture|pdf|docx|html|csv|json)|"
+    r"edit\s+(?:it|this|that|(?:this|the)\s+(?:file|document|doc|image|photo|picture|pic|pdf|docx|html|csv|json|txt|text|md|markdown))|"
+    r"modify\s+(?:it|this|that|(?:this|the)\s+(?:file|document|doc|image|photo|picture|pic|pdf|docx|html|csv|json|txt|text|md|markdown))|"
+    r"update\s+(?:it|this|that|(?:this|the)\s+(?:file|document|doc|image|photo|picture|pic|pdf|docx|html|csv|json|txt|text|md|markdown))|"
     r"generate\s+(?:a|an)\s+(?:new|edited|updated)|create\s+(?:a|an)\s+(?:new|edited|updated)|"
     r"give\s+me\s+(?:a|an)\s+(?:new|edited|updated|downloadable)"
     r")\b",
+    re.IGNORECASE,
+)
+
+NATURAL_EDIT_CUES = re.compile(
+    r"(?:"
+    r"^\s*(?:please\s+)?(?:edit|modify|update|change|rewrite|rephrase|reformat|fix|correct|clean(?:\s+up)?|add|insert|append|prepend|remove|delete|replace|swap|put|make\s+(?:it|this|that|the\s+\w+)|turn\s+(?:it|this|that|the\s+\w+))\b"
+    r"|\b(?:can|could|would|will)\s+you\s+(?:please\s+)?(?:edit|modify|update|change|rewrite|rephrase|reformat|fix|correct|clean(?:\s+up)?|add|insert|append|prepend|remove|delete|replace|swap|put|make|turn|convert|crop|resize|rotate|flip|blur|grayscale|watermark|redact|minify|prettify|sort|deduplicate|trim|extract|reorder)\b"
+    r"|\b(?:do|would)\s+you\s+mind\s+(?:editing|modifying|updating|changing|rewriting|rephrasing|reformatting|fixing|correcting|cleaning(?:\s+up)?|adding|inserting|appending|prepending|removing|deleting|replacing|swapping|putting|making|turning|converting|cropping|resizing|rotating|flipping|blurring|watermarking|redacting|minifying|prettifying|sorting|deduplicating|trimming|extracting|reordering)\b"
+    r"|\b(?:change|turn|switch|swap)\s+.+?\s+(?:to|into|for|with)\b"
+    r"|\b(?:add|insert|put)\s+.+?\s+(?:at\s+the\s+(?:end|start|beginning|top|bottom)|after|before|to\s+(?:it|this|that|the\s+\w+)|into\s+(?:it|this|that|the\s+\w+))\b"
+    r"|\b(?:remove|delete|drop|strip)\s+(?:the\s+|all\s+)?(?:first|last|line|lines|row|rows|paragraph|paragraphs|section|header|footer|comment|comments|column|columns|key|keys|element|elements|tag|tags|duplicate|duplicates|whitespace|blank|empty)\b"
+    r"|\b(?:make\s+(?:it|this|that|the\s+\w+)|turn\s+(?:it|this|that|the\s+\w+))\s+(?:more\s+|less\s+)?(?:brighter|darker|sharper|blurrier|smaller|larger|bigger|cleaner|shorter|longer|concise|formal|casual|professional|clearer|simpler|grayscale|greyscale|black\s+and\s+white|b&w|square|horizontal|vertical|pretty|compact|minified)\b"
+    r"|\bhow\s+(?:can|do)\s+(?:i|you)\s+edit\b"
+    r")",
+    re.IGNORECASE,
+)
+
+VAGUE_EDIT_ONLY_PATTERN = re.compile(
+    r"^\s*(?:please\s+)?(?:(?:can|could|would|will)\s+you\s+|help\s+me\s+|i\s+want\s+to\s+|how\s+(?:can|do)\s+(?:i|you)\s+)?(?:edit|modify|update|change)\s+(?:(?:this|the|that|my|a|an)\s+)?(?:it|this|that|file|document|doc|image|photo|picture|pic|pdf|docx|html|csv|json|txt|text|md|markdown)?\s*[?.!]*$",
+    re.IGNORECASE,
+)
+
+EXPLICIT_DOCUMENT_REF_PATTERN = re.compile(
+    r"\b(?:this|the|that|my|attached|uploaded|same|above)\s+"
+    r"(?:file|document|doc|pdf|docx|image|photo|picture|pic|img|csv|json|html|txt|text|markdown|md|"
+    r"table|spreadsheet|row|rows|column|columns|page|pages|paragraph|paragraphs|line|lines|section|sections)\b",
     re.IGNORECASE,
 )
 
@@ -208,10 +236,86 @@ PURE_QUESTION_PREFIX = re.compile(
     re.IGNORECASE,
 )
 
-EXPLICIT_FILE_OUTPUT_CUE = re.compile(
-    r"\b(file|download|downloadable|export|save\s+as|new\s+pdf|new\s+docx|new\s+image|updated\s+file|edited\s+file|convert\s+to)\b",
+CONCEPTUAL_QA_PREFIX = re.compile(
+    r"^\s*(?:can\s+you\s+explain|explain|describe|tell\s+me\s+about|what\s+is|what\s+are|why)\b",
     re.IGNORECASE,
 )
+
+EXPLICIT_FILE_OUTPUT_CUE = re.compile(
+    r"\b(file|download|downloadable|export|save\s+(?:it|this|that)?\s*as|new\s+pdf|new\s+docx|new\s+image|updated\s+file|edited\s+file|convert\s+(?:it|this|that|the\s+\w+\s+)?to)\b",
+    re.IGNORECASE,
+)
+
+
+def _passes_question_gate(text: str) -> bool:
+    """Return True if text is NOT purely a Q&A query."""
+    if not PURE_QUESTION_PREFIX.search(text):
+        return True
+    if EXPLICIT_FILE_OUTPUT_CUE.search(text):
+        return True
+    if CONCEPTUAL_QA_PREFIX.search(text):
+        return False
+    return bool(
+        re.search(
+            r"\b(crop(?:ping)?|resiz(?:e|ing)|rescal(?:e|ing)|rotat(?:e|ing)|flip(?:ping)?|mirror(?:ing)?|"
+            r"blur(?:ring)?|grayscale|greyscale|redact(?:ing)?|minif(?:y|ying)|prettif(?:y|ying)|deduplicat(?:e|ing)|"
+            r"watermark(?:ing)?|stamp(?:ing)?|convert(?:ing)?|replac(?:e|ing)|append(?:ing)?|prepend(?:ing)?|"
+            r"brighten(?:ing)?|darken(?:ing)?|sharpen(?:ing)?|adjust(?:ing)?|"
+            r"extract(?:ing)?\s+page|delet(?:e|ing)\s+page|remov(?:e|ing)\s+page|reorder(?:ing)?\s+page|revers(?:e|ing)\s+page|"
+            r"drop(?:ping)?\s+column|renam(?:e|ing)\s+column|add(?:ing)?\s+column|remov(?:e|ing)\s+column|"
+            r"delet(?:e|ing)\s+key|renam(?:e|ing)\s+key|set(?:ting)?\s+key|updat(?:e|ing)\s+title|trim(?:ming)?\s+whitespace)\b",
+            text,
+            re.IGNORECASE,
+        )
+    )
+
+
+def has_explicit_document_reference(user_message: str, doc_filename: str | None = None) -> bool:
+    """Return True when a follow-up message clearly references the active document or requests an edit."""
+    if not user_message or not user_message.strip():
+        return False
+    text = user_message.strip()
+    if doc_filename:
+        base = os.path.basename(doc_filename).strip()
+        stem, _ = os.path.splitext(base)
+        lower = text.lower()
+        if base and base.lower() in lower:
+            return True
+        if len(stem) >= 3 and re.search(rf"\b{re.escape(stem.lower())}\b", lower):
+            return True
+    if EXPLICIT_DOCUMENT_REF_PATTERN.search(text):
+        return True
+    if is_edit_candidate_text(text):
+        return True
+    return False
+
+
+def is_edit_candidate_text(user_message: str) -> bool:
+    """Fast text-only gate for candidate edit requests when an active document exists."""
+    if not user_message:
+        return False
+    text = user_message.strip()
+    if not text:
+        return False
+
+    for pattern, _, _ in UNSUPPORTED_REQUEST_PATTERNS:
+        if re.search(pattern, text, re.IGNORECASE):
+            return True
+
+    if not _passes_question_gate(text):
+        return False
+
+    if EDIT_TRIGGER_VERBS.search(text) or NATURAL_EDIT_CUES.search(text):
+        return True
+
+    if EXPLICIT_FILE_OUTPUT_CUE.search(text) and re.search(
+        r"\b(edit|modify|update|change|fix|rewrite|reformat|filter|sort|clean|format|crop|resize|rotate|convert|add|remove|delete|replace)\b",
+        text,
+        re.IGNORECASE,
+    ):
+        return True
+
+    return False
 
 
 def has_edit_intent(user_message: str, doc: dict | None) -> bool:
@@ -222,7 +326,8 @@ def has_edit_intent(user_message: str, doc: dict | None) -> bool:
     if not text:
         return False
 
-    ext = get_extension(doc.get("filename", ""))
+    filename = doc.get("filename", "")
+    ext = get_extension(filename)
     if ext not in FORMAT_CAPABILITIES:
         return False
 
@@ -230,17 +335,19 @@ def has_edit_intent(user_message: str, doc: dict | None) -> bool:
         if ext in target_exts and re.search(pattern, text, re.IGNORECASE):
             return True
 
-    if PURE_QUESTION_PREFIX.search(text) and not EXPLICIT_FILE_OUTPUT_CUE.search(text):
-        # e.g., "What changed in Q2?" or "Explain how cropping works" -> Q&A, not edit.
-        if not re.search(r"\b(crop|resize|rotate|flip|blur|grayscale|redact|minify|prettify|deduplicate)\b", text, re.IGNORECASE):
-            return False
+    if not _passes_question_gate(text):
+        return False
 
-    if EDIT_TRIGGER_VERBS.search(text):
+    if EDIT_TRIGGER_VERBS.search(text) or NATURAL_EDIT_CUES.search(text):
+        return True
+
+    base = os.path.basename(filename).strip()
+    if base and re.search(rf"\b(?:edit|modify|update|change|rewrite|fix|clean(?:\s+up)?)\s+(?:the\s+|my\s+)?{re.escape(base)}\b", text, re.IGNORECASE):
         return True
 
     # Catch "filter ... into a new csv" or "rewrite ... as a downloadable txt"
     if EXPLICIT_FILE_OUTPUT_CUE.search(text) and re.search(
-        r"\b(edit|modify|update|change|fix|rewrite|filter|sort|clean|format|crop|resize|rotate|convert)\b",
+        r"\b(edit|modify|update|change|fix|rewrite|reformat|filter|sort|clean|format|crop|resize|rotate|convert|add|remove|delete|replace)\b",
         text,
         re.IGNORECASE,
     ):
@@ -272,6 +379,17 @@ def _unsupported_reply(ext: str, reason: str, doc_filename: str = "") -> str:
     return (
         f"I can {cap['summary']} for this {cap['label']}, "
         f"but {reason} isn't supported yet."
+    )
+
+
+def _clarify_reply(ext: str, doc_filename: str = "") -> str:
+    cap = FORMAT_CAPABILITIES.get(ext)
+    name_label = f"**{doc_filename}**" if doc_filename else "this file"
+    if not cap:
+        return f"Editing isn't supported for {name_label}."
+    return (
+        f"I can edit {name_label} right here and give you a downloadable updated copy (your original stays untouched). "
+        f"Just tell me what change you want—for this {cap['label']}, I can {cap['summary']}."
     )
 
 
@@ -354,9 +472,26 @@ def _deterministic_plan(user_message: str, doc: dict, meta: dict[str, Any]) -> d
                 "unsupported_reason": reason,
             }
 
+    if VAGUE_EDIT_ONLY_PATTERN.match(text):
+        return {
+            "intent": "clarify",
+            "is_edit_request": True,
+            "needs_clarification": True,
+            "clarification_prompt": _clarify_reply(ext, doc.get("filename", "")),
+        }
+
+    has_compound_clause = bool(
+        re.search(r"(?:\b(?:and\s+then|then)\b|;)", lower)
+        or (
+            re.search(r"\band\b", lower)
+            and not re.search(r"\b(?:find\s+and\s+replace|black\s+and\s+white|pretty\s+print\s+and\s+sort\s+keys)\b", lower)
+        )
+    )
+
     # --- Image deterministic rules ---
     if ext in SUPPORTED_IMAGE_EXTENSIONS:
         ops: list[dict[str, Any]] = []
+        ambiguous_partial = False
 
         # Aspect ratio crop (e.g., "crop to 1:1" / "crop to square")
         if re.search(r"\bcrop\b", lower):
@@ -367,8 +502,7 @@ def _deterministic_plan(user_message: str, doc: dict, meta: dict[str, Any]) -> d
             elif m := re.search(r"(\d+(?:\.\d+)?)\s*%\s*(?:from\s+(?:all\s+)?(?:sides|edges))?", lower):
                 ops.append({"op": "crop", "params": {"margin_pct": float(m.group(1))}})
             else:
-                # Let LLM or default handle custom region descriptions if ambiguous
-                pass
+                ambiguous_partial = True
 
         if re.search(r"\bresize\b|\bscale\b", lower):
             if m := re.search(r"\b(\d+)\s*[x×]\s*(\d+)\b", lower):
@@ -379,13 +513,18 @@ def _deterministic_plan(user_message: str, doc: dict, meta: dict[str, Any]) -> d
                 ops.append({"op": "resize", "params": {"width": int(m.group(1))}})
             elif m := re.search(r"\bheight\s*(?:of|to|=)?\s*(\d+)\s*(?:px)?\b", lower):
                 ops.append({"op": "resize", "params": {"height": int(m.group(1))}})
-
-        if m := re.search(r"\brotate\b.{0,25}?(-?\d+(?:\.\d+)?)\s*(?:deg|degrees)?", lower):
-            angle = float(m.group(1))
-            if "counter" in lower or "anti" in lower or "left" in lower:
-                ops.append({"op": "rotate", "params": {"angle": angle, "clockwise": False}})
             else:
-                ops.append({"op": "rotate", "params": {"angle": angle, "clockwise": True}})
+                ambiguous_partial = True
+
+        if re.search(r"\brotate\b", lower):
+            if m := re.search(r"\brotate\b.{0,60}?(-?\d+(?:\.\d+)?)\s*(?:deg|degrees|°)?", lower):
+                angle = float(m.group(1))
+                if "counter" in lower or "anti" in lower or "left" in lower:
+                    ops.append({"op": "rotate", "params": {"angle": angle, "clockwise": False}})
+                else:
+                    ops.append({"op": "rotate", "params": {"angle": angle, "clockwise": True}})
+            else:
+                ambiguous_partial = True
 
         if re.search(r"\bflip\b|\bmirror\b", lower):
             direction = "vertical" if re.search(r"\bvertical(?:ly)?|upside\s+down|top[- ]to[- ]bottom\b", lower) else "horizontal"
@@ -405,32 +544,36 @@ def _deterministic_plan(user_message: str, doc: dict, meta: dict[str, Any]) -> d
         if m := re.search(r"\b(?:convert|save|export)\b.{0,25}?\bto\s+(png|jpg|jpeg|webp)\b", lower):
             ops.append({"op": "convert", "params": {"target_format": m.group(1)}})
 
-        if ops and not (re.search(r"\b(brightness|contrast|sharpness|saturation|watermark|text)\b", lower)):
+        if (
+            ops
+            and not ambiguous_partial
+            and not re.search(r"\b(brightness|brighten|darker|darken|contrast|sharpness|sharpen|saturation|color|watermark|text)\b", lower)
+        ):
             return {"is_edit_request": True, "operations": ops}
 
     # --- JSON deterministic rules ---
-    if ext == ".json":
+    if ext == ".json" and not has_compound_clause:
         if re.search(r"\bminify\b|\bcompact\b", lower):
             return {"is_edit_request": True, "operations": [{"op": "format_json", "params": {"mode": "minify", "sort_keys": "sort" in lower}}]}
         if re.search(r"\bpretty[- ]?print\b|\bprettify\b|\bformat\s+json\b|\bsort\s+keys\b", lower):
             return {"is_edit_request": True, "operations": [{"op": "format_json", "params": {"mode": "pretty", "sort_keys": "sort" in lower}}]}
 
     # --- CSV deterministic rules ---
-    if ext == ".csv":
+    if ext == ".csv" and not has_compound_clause:
         if re.search(r"\bdeduplicate\b|\bremove\s+duplicates?\b", lower):
             return {"is_edit_request": True, "operations": [{"op": "deduplicate", "params": {}}]}
         if re.search(r"\btrim\s+whitespace\b", lower):
             return {"is_edit_request": True, "operations": [{"op": "trim_whitespace", "params": {}}]}
 
     # --- Text / Markdown deterministic rules ---
-    if ext in {".txt", ".md"}:
+    if ext in {".txt", ".md"} and not has_compound_clause:
         if m := re.match(r'^\s*(?:find\s+and\s+)?replace\s+["\'](.+?)["\']\s+with\s+["\'](.*?)["\']\s*(?:in\s+.*)?$', text, re.IGNORECASE):
             return {"is_edit_request": True, "operations": [{"op": "replace_text", "params": {"find": m.group(1), "replace": m.group(2)}}]}
         if re.search(r"\bremove\s+(?:all\s+)?blank\s+lines\b|\bremove\s+empty\s+lines\b", lower):
             return {"is_edit_request": True, "operations": [{"op": "filter_lines", "params": {"mode": "remove_blank"}}]}
 
     # --- PDF deterministic rules ---
-    if ext == ".pdf":
+    if ext == ".pdf" and not has_compound_clause:
         if "rotate" in lower and (
             m := re.search(r"\brotate\b.*?(?:by\s+)?(-?\d+)\s*(?:deg|degrees|°)", lower)
             or re.search(r"\brotate\s+(-?\d+)\b", lower)
@@ -454,14 +597,14 @@ def _deterministic_plan(user_message: str, doc: dict, meta: dict[str, Any]) -> d
             return {"is_edit_request": True, "operations": [{"op": "redact_text", "params": {"target": m.group(1)}}]}
 
     # --- HTML deterministic rules ---
-    if ext == ".html":
+    if ext == ".html" and not has_compound_clause:
         if re.search(r"\bprettify\b|\bformat\s+html\b", lower):
             return {"is_edit_request": True, "operations": [{"op": "prettify", "params": {}}]}
         if re.search(r"\b(remove|strip)\s+(?:all\s+)?scripts?\b", lower):
             return {"is_edit_request": True, "operations": [{"op": "remove_elements", "params": {"selector": "script"}}]}
 
     # --- DOCX deterministic rules ---
-    if ext == ".docx":
+    if ext == ".docx" and not has_compound_clause:
         if m := re.match(r'^\s*(?:find\s+and\s+)?replace\s+["\'](.+?)["\']\s+with\s+["\'](.*?)["\']\s*(?:in\s+.*)?$', text, re.IGNORECASE):
             return {"is_edit_request": True, "operations": [{"op": "replace_text", "params": {"find": m.group(1), "replace": m.group(2)}}]}
 
@@ -510,7 +653,11 @@ def plan_document_edit(user_message: str, doc: dict, llm_client=None) -> dict[st
     system_prompt = f"""You are Axiom's Document Edit Planner.
 Given an active uploaded file and the user's message, output ONLY valid JSON (no markdown, no explanation).
 
-First determine if the user is actually asking to generate/export an edited version of the file (`"is_edit_request": true`), OR if they are only asking a Q&A/analysis question (`"is_edit_request": false`).
+First classify the user's intent:
+1. `"qa"` (`"is_edit_request": false`): The user is only asking a question or asking to analyze/read/summarize the file (NOT asking you to produce an edited file).
+2. `"clarify"` (`"is_edit_request": true, "needs_clarification": true`): The user wants to edit the file (or asks how they/you can edit it) without specifying what concrete change to make.
+3. `"unsupported"` (`"is_edit_request": true`): The user asks for an operation NOT supported for {ext}.
+4. `"edit"` (`"is_edit_request": true`): The user asks for one or more concrete supported edits to generate an updated file.
 
 Active File Metadata:
 {json.dumps(meta)}
@@ -572,11 +719,17 @@ Operation schemas:
   - {{"op": "redact_text", "params": {{"target": str}}}}
   - {{"op": "create_edited_pdf", "params": {{"instruction": str}}}} (ONLY when creating a new text-only PDF is acceptable; if user asks to edit/reflow layout of an existing formatted PDF in-place, mark unsupported!)
 
+If the request asks to edit the file without specifying what change to apply (e.g., "edit this file", "can you edit it?", "how can I edit this?"), return:
+{{"intent": "clarify", "is_edit_request": true, "needs_clarification": true}}
+
 If the request asks for something NOT supported by {ext} (e.g., object removal, background removal, generative fill, Excel charts, PDF layout-preserving paragraph reflow, tracked changes), return:
-{{"is_edit_request": true, "operations": [{{"op": "unsupported", "reason": "<concise description of the unsupported capability>"}}], "unsupported_reason": "<concise description>"}}
+{{"intent": "unsupported", "is_edit_request": true, "operations": [{{"op": "unsupported", "reason": "<concise description of the unsupported capability>"}}], "unsupported_reason": "<concise description>"}}
+
+If the request is purely Q&A/analysis, return:
+{{"intent": "qa", "is_edit_request": false}}
 
 Otherwise return:
-{{"is_edit_request": true|false, "operations": [...]}}"""
+{{"intent": "edit", "is_edit_request": true, "operations": [...]}}"""
 
     user_prompt = f"User Message: {user_message}"
     if snippet:
@@ -586,7 +739,8 @@ Otherwise return:
         response = llm_client.chat.completions.create(
             model="openai/gpt-oss-20b",
             temperature=0.0,
-            max_tokens=400,
+            max_tokens=800,
+            reasoning_effort="low",
             messages=[
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
@@ -595,11 +749,32 @@ Otherwise return:
         raw_content = response.choices[0].message.content or ""
         parsed = _extract_json_object(raw_content)
         if not parsed:
-            return {"is_edit_request": False}
+            logger.warning("[Document Editor] planner returned unparseable output (len=%d)", len(raw_content))
+            return {"intent": "error", "is_edit_request": True, "planner_error": True}
         return parsed
     except Exception as exc:
         logger.warning("[Document Editor] planner call failed: %s", type(exc).__name__)
-        return {"is_edit_request": False}
+        return {"intent": "error", "is_edit_request": True, "planner_error": True}
+
+
+def _to_float(value: Any) -> float | None:
+    try:
+        if isinstance(value, bool) or value is None:
+            return None
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _to_int(value: Any) -> int | None:
+    try:
+        if isinstance(value, bool) or value is None:
+            return None
+        if isinstance(value, float) and not value.is_integer():
+            return None
+        return int(value)
+    except (TypeError, ValueError):
+        return None
 
 
 def validate_edit_plan(plan: dict[str, Any], doc: dict) -> tuple[bool, str | None]:
@@ -623,6 +798,13 @@ def validate_edit_plan(plan: dict[str, Any], doc: dict) -> tuple[bool, str | Non
 
     supported_ops: set[str] = cap["supported_ops"]
     meta = _inspect_doc_metadata(doc)
+    csv_columns = list(meta.get("columns") or [])
+    json_data: Any = None
+    if ext == ".json":
+        try:
+            json_data = json.loads(raw_bytes.decode("utf-8"))
+        except Exception:
+            return False, "This JSON file does not contain valid JSON, so structured JSON edits cannot be applied."
 
     for step in operations:
         if not isinstance(step, dict):
@@ -651,12 +833,19 @@ def validate_edit_plan(plan: dict[str, Any], doc: dict) -> tuple[bool, str | Non
                 has_box = all(k in params for k in ("left_pct", "top_pct", "right_pct", "bottom_pct"))
                 if not (has_ratio or has_margin or has_box):
                     return False, "Please specify how you'd like the image cropped (for example, '1:1 square', '16:9', or '10% from the edges')."
+                if has_ratio:
+                    m = re.match(r"^\s*(\d+)\s*:\s*(\d+)\s*$", str(params["aspect_ratio"]))
+                    if not m or int(m.group(1)) <= 0 or int(m.group(2)) <= 0:
+                        return False, "Crop aspect ratio must be two positive integers like '1:1' or '16:9'."
                 if has_margin:
-                    margin = float(params["margin_pct"])
-                    if margin <= 0 or margin >= 49:
+                    margin = _to_float(params["margin_pct"])
+                    if margin is None or margin <= 0 or margin >= 49:
                         return False, "Crop margin percentage must be between 1% and 48%."
                 if has_box:
-                    l, t, r, b = (float(params[k]) for k in ("left_pct", "top_pct", "right_pct", "bottom_pct"))
+                    coords = [_to_float(params[k]) for k in ("left_pct", "top_pct", "right_pct", "bottom_pct")]
+                    if any(c is None for c in coords):
+                        return False, "Crop coordinates must be numeric percentages between 0 and 100."
+                    l, t, r, b = coords  # type: ignore[misc]
                     if not (0 <= l < r <= 100 and 0 <= t < b <= 100):
                         return False, "Crop coordinates must be valid percentages with left < right and top < bottom between 0 and 100."
             elif op == "resize":
@@ -665,10 +854,22 @@ def validate_edit_plan(plan: dict[str, Any], doc: dict) -> tuple[bool, str | Non
                 h = params.get("height")
                 if scale is None and w is None and h is None:
                     return False, "Please specify target dimensions (like 800x600) or a scale percentage (like 50%)."
-                if scale is not None and (float(scale) <= 0 or float(scale) > 10):
-                    return False, "Resize scale must be greater than 0% and at most 1000%."
-                if (w is not None and int(w) <= 0) or (h is not None and int(h) <= 0):
-                    return False, "Resize width and height must be positive pixel values."
+                if scale is not None:
+                    scale_val = _to_float(scale)
+                    if scale_val is None or scale_val <= 0 or scale_val > 10:
+                        return False, "Resize scale must be greater than 0% and at most 1000%."
+                if w is not None:
+                    w_val = _to_int(w)
+                    if w_val is None or w_val <= 0:
+                        return False, "Resize width must be a positive integer pixel value."
+                if h is not None:
+                    h_val = _to_int(h)
+                    if h_val is None or h_val <= 0:
+                        return False, "Resize height must be a positive integer pixel value."
+            elif op == "rotate" and params.get("angle") is not None and _to_float(params.get("angle")) is None:
+                return False, "Rotate angle must be a number in degrees."
+            elif op == "blur" and params.get("radius") is not None and _to_float(params.get("radius")) is None:
+                return False, "Blur radius must be a numeric value."
             elif op == "watermark" and not str(params.get("text", "")).strip():
                 return False, "Please provide the watermark text to add to the image."
 
@@ -680,18 +881,24 @@ def validate_edit_plan(plan: dict[str, Any], doc: dict) -> tuple[bool, str | Non
                 )
             page_count = meta.get("page_count")
             if op == "rotate_pages":
-                angle = int(params.get("angle", 90))
-                if angle % 90 != 0:
+                angle = _to_int(params.get("angle", 90))
+                if angle is None or angle % 90 != 0:
                     return False, "PDF pages can only be rotated in multiples of 90 degrees (90, 180, or 270)."
                 pages = params.get("pages")
-                if pages and page_count and not any(1 <= int(p) <= page_count for p in pages):
-                    return False, f"Requested page numbers are outside this PDF's range (1–{page_count})."
+                if pages is not None:
+                    if not isinstance(pages, list) or any(_to_int(p) is None for p in pages):
+                        return False, "PDF page numbers must be integers."
+                    if pages and page_count and not any(1 <= int(p) <= page_count for p in pages):
+                        return False, f"Requested page numbers are outside this PDF's range (1–{page_count})."
             elif op in {"extract_pages", "delete_pages"}:
                 pages = params.get("pages") or []
-                if not pages:
+                if not isinstance(pages, list) or not pages:
                     return False, "Please specify which page numbers to keep or remove."
+                parsed_pages = [_to_int(p) for p in pages]
+                if any(p is None for p in parsed_pages):
+                    return False, "PDF page numbers must be integers."
                 if page_count:
-                    valid_pages = [int(p) for p in pages if 1 <= int(p) <= page_count]
+                    valid_pages = [p for p in parsed_pages if p is not None and 1 <= p <= page_count]
                     if not valid_pages:
                         return False, f"Requested page numbers are outside this PDF's range (1–{page_count})."
                     if op == "delete_pages" and len(set(valid_pages)) >= page_count:
@@ -701,6 +908,8 @@ def validate_edit_plan(plan: dict[str, Any], doc: dict) -> tuple[bool, str | Non
             elif op == "watermark" and not str(params.get("text", "")).strip():
                 return False, "Please provide the watermark text to stamp onto the PDF."
             elif op == "create_edited_pdf":
+                if len(operations) > 1:
+                    return False, "Creating a new text-only PDF cannot be combined with in-place page operations in one pass."
                 text_len = len(doc.get("content") or "")
                 if text_len > MAX_AI_TEXT_EDIT_CHARS:
                     return False, (
@@ -720,8 +929,11 @@ def validate_edit_plan(plan: dict[str, Any], doc: dict) -> tuple[bool, str | Non
                 return False, "Please provide the paragraph text to append."
             if op == "remove_paragraph" and not str(params.get("contains", "")).strip():
                 return False, "Please specify which matching paragraph text to remove."
-            if op == "ai_rewrite_docx" and len(doc.get("content") or "") > MAX_AI_TEXT_EDIT_CHARS:
-                return False, "This DOCX is too large for a full single-pass rewrite. Try targeted find-and-replace or appending text instead."
+            if op == "ai_rewrite_docx":
+                if len(operations) > 1:
+                    return False, "Full DOCX rewrite cannot be combined with targeted paragraph edits in one pass."
+                if len(doc.get("content") or "") > MAX_AI_TEXT_EDIT_CHARS:
+                    return False, "This DOCX is too large for a full single-pass rewrite. Try targeted find-and-replace or appending text instead."
 
         elif ext == ".html":
             if not is_exact:
@@ -735,28 +947,52 @@ def validate_edit_plan(plan: dict[str, Any], doc: dict) -> tuple[bool, str | Non
                 return False, "Please provide a tag or CSS selector for the HTML element."
 
         elif ext == ".csv":
-            columns = meta.get("columns") or []
             col = params.get("column") or params.get("old_name")
             if op in {"filter_rows", "sort_rows", "rename_column"} and not col:
-                return False, f"Please specify a column name{f' (available: {', '.join(columns)})' if columns else ''}."
-            if op in {"filter_rows", "sort_rows", "rename_column"} and columns and col not in columns:
-                return False, f"Column '{col}' was not found in {filename}. Available columns: {', '.join(columns)}."
-            if op in {"select_columns", "drop_columns"}:
+                return False, f"Please specify a column name{f' (available: {', '.join(csv_columns)})' if csv_columns else ''}."
+            if op in {"filter_rows", "sort_rows", "rename_column"} and csv_columns and col not in csv_columns:
+                return False, f"Column '{col}' was not found in {filename}. Available columns: {', '.join(csv_columns)}."
+            if op in {"deduplicate", "replace_value"} and params.get("column") and csv_columns and params["column"] not in csv_columns:
+                return False, f"Column '{params['column']}' was not found in {filename}. Available columns: {', '.join(csv_columns)}."
+            if op == "rename_column":
+                new_name = str(params.get("new_name", "")).strip()
+                if not new_name:
+                    return False, "Please specify the new column name."
+                if csv_columns and col in csv_columns:
+                    csv_columns[csv_columns.index(col)] = new_name
+            elif op == "add_column":
+                new_col = str(params.get("name", "")).strip()
+                if not new_col:
+                    return False, "Please specify a name for the new CSV column."
+                if csv_columns:
+                    csv_columns.append(new_col)
+            elif op in {"select_columns", "drop_columns"}:
                 req_cols = params.get("columns") or []
-                if not req_cols:
+                if not isinstance(req_cols, list) or not req_cols:
                     return False, "Please specify one or more column names."
-                if columns:
-                    missing = [c for c in req_cols if c not in columns]
+                if csv_columns:
+                    missing = [c for c in req_cols if c not in csv_columns]
                     if missing:
-                        return False, f"Column(s) {', '.join(missing)} not found. Available columns: {', '.join(columns)}."
-                    if op == "drop_columns" and len(set(req_cols)) >= len(columns):
-                        return False, "You can't drop every column from the CSV."
+                        return False, f"Column(s) {', '.join(missing)} not found. Available columns: {', '.join(csv_columns)}."
+                    if op == "drop_columns":
+                        if len(set(req_cols)) >= len(csv_columns):
+                            return False, "You can't drop every column from the CSV."
+                        csv_columns = [c for c in csv_columns if c not in set(req_cols)]
+                    else:
+                        csv_columns = list(req_cols)
+            elif op == "trim_whitespace" and csv_columns:
+                csv_columns = [c.strip() for c in csv_columns]
 
         elif ext == ".json":
-            try:
-                json.loads(raw_bytes.decode("utf-8"))
-            except Exception:
-                return False, "This JSON file does not contain valid JSON, so structured JSON edits cannot be applied."
+            if op in {"set_key", "delete_key"} and not str(params.get("path", "")).strip():
+                return False, f"Please specify the JSON key path for '{op}'."
+            if op == "rename_key" and (not str(params.get("old_key", "")).strip() or not str(params.get("new_key", "")).strip()):
+                return False, "Please specify both the old key name and the new key name."
+            if op == "filter_items":
+                if not isinstance(json_data, list):
+                    return False, "Filtering items requires the JSON file's top-level value to be an array."
+                if not str(params.get("field", "")).strip():
+                    return False, "Please specify which field to filter the JSON array by."
             if op == "ai_edit" and len(raw_bytes) > MAX_AI_TEXT_EDIT_CHARS:
                 return False, "This JSON file is too large for a single-pass AI edit. Try key-level updates, filtering, formatting, or sorting instead."
 
@@ -946,6 +1182,10 @@ def _execute_image_edit(operations: list[dict[str, Any]], doc: dict, raw_bytes: 
 
         elif op == "strip_metadata":
             clean = Image.new(img.mode, img.size)
+            if img.mode == "P":
+                palette = img.getpalette()
+                if palette:
+                    clean.putpalette(palette)
             clean.putdata(list(img.getdata()))
             img = clean
             op_slugs.append("clean")
@@ -1163,10 +1403,15 @@ def _execute_json_edit(operations: list[dict[str, Any]], doc: dict, raw_bytes: b
         elif op == "ai_edit":
             raw_json = json.dumps(data, indent=2, ensure_ascii=False)
             edited_raw = _run_llm_text_transform(str(params.get("instruction", "")), raw_json, "JSON file", llm_client)
-            parsed = _extract_json_object(edited_raw)
-            if parsed is None:
-                data = json.loads(edited_raw)
-            else:
+            cleaned = edited_raw.strip()
+            if cleaned.startswith("```"):
+                cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", cleaned, flags=re.IGNORECASE | re.DOTALL).strip()
+            try:
+                data = json.loads(cleaned)
+            except json.JSONDecodeError:
+                parsed = _extract_json_object(cleaned)
+                if parsed is None:
+                    raise ValueError("Model returned invalid JSON for the requested edit.")
                 data = parsed
             summaries.append("applied structured JSON edit")
 
@@ -1533,7 +1778,7 @@ def _execute_pdf_edit(operations: list[dict[str, Any]], doc: dict, raw_bytes: by
                 summaries.append(f"rotated {len(target_indices)} page(s) by {angle}°")
 
             elif op == "extract_pages":
-                keep_indices = [p - 1 for p in params["pages"] if 1 <= int(p) <= total_pages]
+                keep_indices = [int(p) - 1 for p in params["pages"] if 1 <= int(p) <= total_pages]
                 pdf.select(keep_indices)
                 slug = "extracted"
                 summaries.append(f"extracted {len(keep_indices)} page(s)")
@@ -1644,7 +1889,24 @@ def process_document_edit_request(user_message: str, doc: dict | None, llm_clien
         return {"handled": False}
 
     plan = plan_document_edit(user_message, doc, llm_client=llm_client)
-    if not plan.get("is_edit_request"):
+    if plan.get("planner_error"):
+        ext = get_extension(doc.get("filename", ""))
+        cap = FORMAT_CAPABILITIES.get(ext, {})
+        summary = cap.get("summary")
+        hint = f" For this {cap['label']}, I can {summary}." if summary else ""
+        return {
+            "handled": True,
+            "success": False,
+            "reply": f"I couldn't clearly interpret that edit instruction for **{doc.get('filename', 'this file')}**. Please specify the exact change you want.{hint}",
+        }
+    if plan.get("needs_clarification") or plan.get("intent") == "clarify":
+        ext = get_extension(doc.get("filename", ""))
+        return {
+            "handled": True,
+            "success": False,
+            "reply": plan.get("clarification_prompt") or _clarify_reply(ext, doc.get("filename", "")),
+        }
+    if plan.get("intent") == "qa" or not plan.get("is_edit_request"):
         return {"handled": False}
 
     is_valid, rejection_reason = validate_edit_plan(plan, doc)

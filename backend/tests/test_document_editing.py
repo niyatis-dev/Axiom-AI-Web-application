@@ -385,6 +385,194 @@ class QaPreservationAndRouteTests(unittest.TestCase):
         qa_res = process_document_edit_request("Edit this? No, just explain what changed.", doc, llm_client=llm_qa)
         self.assertFalse(qa_res["handled"])
 
+    def test_natural_phrasing_vague_clarify_and_planner_error_resilience(self):
+        txt_doc = {
+            "document_id": "doc-txt-1",
+            "filename": "Test-texts.txt",
+            "type": "text",
+            "content": "Hi!",
+            "raw_content": b"Hi!",
+        }
+        img_doc = {
+            "document_id": "doc-img-2",
+            "filename": "photo.png",
+            "type": "image",
+            "content": base64.b64encode(_image_bytes("PNG")).decode("ascii"),
+        }
+
+        # Natural phrasing triggers edit intent
+        for prompt in (
+            'Can you append "Good afternoon." after "Hi!" ?',
+            "Add 'Good afternoon.' at the end",
+            "Change Hi! to Hello",
+            "Fix the typos in this file",
+            "Edit it to say Hello",
+            "Do you mind replacing 'Hi!' with 'Hello'?",
+        ):
+            self.assertTrue(has_edit_intent(prompt, txt_doc), msg=f"Expected edit intent for: {prompt}")
+
+        self.assertTrue(has_edit_intent("Is it possible to convert this to jpg?", img_doc))
+        self.assertFalse(has_edit_intent("Explain how cropping works", img_doc))
+
+        # Vague edit requests return format-aware clarification instead of falling back to chat LLM
+        for vague in ("edit this file", "can you edit it?", "how can I edit this file?"):
+            clarify_res = process_document_edit_request(vague, txt_doc)
+            self.assertTrue(clarify_res["handled"])
+            self.assertFalse(clarify_res["success"])
+            self.assertIn("Test-texts.txt", clarify_res["reply"])
+            self.assertIn("find-and-replace", clarify_res["reply"].lower())
+
+        # Planner failure does not silently fall back to Q&A chat
+        class FailingLLM:
+            def __init__(self):
+                self.chat = SimpleNamespace(completions=SimpleNamespace(create=self._fail))
+
+            def _fail(self, **_kwargs):
+                raise RuntimeError("upstream error")
+
+        err_res = process_document_edit_request("Make the wording more formal", txt_doc, llm_client=FailingLLM())
+        self.assertTrue(err_res["handled"])
+        self.assertFalse(err_res["success"])
+        self.assertIn("Test-texts.txt", err_res["reply"])
+
+    def test_follow_up_edit_without_reattaching_file_succeeds(self):
+        doc = {
+            "document_id": "doc-txt-followup",
+            "filename": "Test-texts.txt",
+            "type": "text",
+            "mime_type": "text/plain",
+            "content": "Hi!",
+            "raw_content": b"Hi!",
+        }
+        initial_conv = {
+            "_id": "conv-followup",
+            "title": "Text Edit",
+            "active_document_id": "doc-txt-followup",
+        }
+        updated_conv = {
+            "_id": "conv-followup",
+            "title": "Text Edit",
+            "active_document_id": "doc-txt-followup",
+            "messages": [
+                {"role": "user", "content": "can you read what's in this file?"},
+                {"role": "assistant", "content": 'Yep, the file just contains the text "Hi!".'},
+                {"role": "user", "content": 'Can you append "Good afternoon." after "Hi!" ?'},
+            ],
+        }
+        saved_gen = {
+            "file_id": "gen-followup-1",
+            "filename": "Test-texts_edited.txt",
+            "mime_type": "text/plain; charset=utf-8",
+            "type": "text",
+            "size_bytes": 19,
+            "preview_text": "Hi!\nGood afternoon.",
+        }
+        planner_reply = SimpleNamespace(
+            choices=[
+                SimpleNamespace(
+                    message=SimpleNamespace(
+                        content='{"intent": "edit", "is_edit_request": true, "operations": [{"op": "append_text", "params": {"text": "Good afternoon."}}]}'
+                    )
+                )
+            ]
+        )
+
+        with (
+            patch.object(chatbot, "get_conversation", side_effect=[initial_conv, updated_conv]),
+            patch.object(chatbot, "get_document", return_value=doc),
+            patch.object(chatbot, "get_user_settings", return_value={"ai": {}, "memory": {"memory_enabled": False}}),
+            patch.object(chatbot, "save_message"),
+            patch.object(chatbot, "save_generated_file", return_value=saved_gen) as mock_save_gen,
+            patch.object(chatbot, "_is_document_relevant") as mock_relevance,
+            patch.object(chatbot.client.chat.completions, "create", return_value=planner_reply) as mock_create,
+        ):
+            res = chatbot.chat(
+                "editor_test_user",
+                "conv-followup",
+                'Can you append "Good afternoon." after "Hi!" ?',
+            )
+
+        # Follow-up edit bypassed _is_document_relevant and produced edited file
+        mock_relevance.assert_not_called()
+        mock_save_gen.assert_called_once()
+        self.assertEqual(res["generated_file"], saved_gen)
+        self.assertIn("Test-texts_edited.txt", res["response"])
+        self.assertEqual(mock_create.call_args.kwargs["reasoning_effort"], "low")
+        self.assertEqual(mock_create.call_args.kwargs["max_tokens"], 800)
+
+    def test_relevance_empty_content_fails_safe_and_validation_guards(self):
+        # Empty reasoning output in _is_document_relevant fails safe to True
+        empty_resp = SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=""))])
+        with patch.object(chatbot.client.chat.completions, "create", return_value=empty_resp) as mock_rel:
+            self.assertTrue(
+                chatbot._is_document_relevant(
+                    [{"role": "user", "content": "hi"}, {"role": "user", "content": "what's in it?"}],
+                    doc_filename="notes.txt",
+                    doc_type="text",
+                )
+            )
+        self.assertEqual(mock_rel.call_args.kwargs["reasoning_effort"], "low")
+        self.assertEqual(mock_rel.call_args.kwargs["max_tokens"], 80)
+
+        # Validation guards bad LLM param types cleanly instead of crashing
+        img_doc = {
+            "filename": "pic.png",
+            "type": "image",
+            "content": base64.b64encode(_image_bytes("PNG")).decode("ascii"),
+        }
+        ok_ratio, msg_ratio = validate_edit_plan(
+            {"is_edit_request": True, "operations": [{"op": "crop", "params": {"aspect_ratio": "square"}}]},
+            img_doc,
+        )
+        self.assertFalse(ok_ratio)
+        self.assertIn("aspect ratio", msg_ratio.lower())
+
+        ok_width, msg_width = validate_edit_plan(
+            {"is_edit_request": True, "operations": [{"op": "resize", "params": {"width": "800px"}}]},
+            img_doc,
+        )
+        self.assertFalse(ok_width)
+        self.assertIn("integer", msg_width.lower())
+
+        # Multi-step CSV rename + sort validates, while bad deduplicate column fails cleanly
+        csv_doc = {"filename": "sales.csv", "type": "text", "content": "name,amt\nA,1", "raw_content": b"name,amt\nA,1\n"}
+        ok_csv, _ = validate_edit_plan(
+            {
+                "is_edit_request": True,
+                "operations": [
+                    {"op": "rename_column", "params": {"old_name": "amt", "new_name": "amount"}},
+                    {"op": "sort_rows", "params": {"column": "amount", "descending": True}},
+                ],
+            },
+            csv_doc,
+        )
+        self.assertTrue(ok_csv)
+
+        ok_dedup, msg_dedup = validate_edit_plan(
+            {"is_edit_request": True, "operations": [{"op": "deduplicate", "params": {"column": "missing_col"}}]},
+            csv_doc,
+        )
+        self.assertFalse(ok_dedup)
+        self.assertIn("missing_col", msg_dedup)
+
+        # JSON ai_edit preserves top-level single-item array
+        json_doc = {"filename": "arr.json", "type": "text", "content": '[{"a": 1}]', "raw_content": b'[{"a": 1}]'}
+
+        class FakeArrayLLM:
+            def __init__(self):
+                self.chat = SimpleNamespace(completions=SimpleNamespace(create=self._create))
+                self._replies = iter([
+                    '{"intent": "edit", "is_edit_request": true, "operations": [{"op": "ai_edit", "params": {"instruction": "Set a to 2"}}]}',
+                    '```json\n[{"a": 2}]\n```',
+                ])
+
+            def _create(self, **_kwargs):
+                return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=next(self._replies)))])
+
+        arr_res = process_document_edit_request("Update a to 2 in this JSON", json_doc, llm_client=FakeArrayLLM())
+        self.assertTrue(arr_res["success"])
+        self.assertEqual(json.loads(arr_res["output"]["bytes"]), [{"a": 2}])
+
 
 if __name__ == "__main__":
     unittest.main()
